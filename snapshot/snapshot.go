@@ -6,6 +6,8 @@
 package snapshot
 
 import (
+	"errors"
+
 	"github.com/otrego/clamshell/go/bbox"
 	"github.com/otrego/clamshell/go/board"
 	"github.com/otrego/clamshell/go/movetree"
@@ -17,16 +19,32 @@ type Options struct {
 	CropBox *bbox.CropBox
 }
 
-// Create a new Snapshot from a given movetree and path.
+// Create a new Snapshot from a given movetree and path. A nil opts, or one
+// without a CropBox, shows the whole board.
 func Create(mt *movetree.MoveTree, pos movetree.Path, opts *Options) (*Snapshot, error) {
-	size := mt.Root.GameInfo.Size
+	if mt == nil || mt.Root == nil {
+		return nil, errors.New("movetree has no root node")
+	}
+	size := 19
+	if mt.Root.GameInfo != nil && mt.Root.GameInfo.Size != 0 {
+		size = mt.Root.GameInfo.Size
+	}
 	n := pos.Apply(mt.Root)
-	_, _, err := pos.ApplyToBoard(mt.Root, board.New(size))
+	b, _, err := pos.ApplyToBoard(mt.Root, board.New(size))
+	if err != nil {
+		return nil, err
+	}
+	var cbox *bbox.CropBox
+	if opts != nil {
+		cbox = opts.CropBox
+	}
+	sb, err := createBoard(b, cbox)
 	if err != nil {
 		return nil, err
 	}
 	return &Snapshot{
 		Comment: n.Comment,
+		Board:   sb,
 	}, nil
 }
 
@@ -36,6 +54,6 @@ type Snapshot struct {
 	// Comment for this position.
 	Comment string
 
-	// Borad contains the symbolic representation of the display of the board.
+	// Board contains the symbolic representation of the display of the board.
 	Board *Board
 }
