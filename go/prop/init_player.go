@@ -10,12 +10,21 @@ import (
 
 var ErrInitPlayer = errors.New("error converting initial player property PL")
 
+// initPlayerConv converts the player-to-move property PL.
+//
+// On the root node it sets GameInfo.Player. SGF also allows PL on any later
+// setup node; there it is kept as a raw property so that the record still
+// parses and is written back unchanged.
 var initPlayerConv = &SGFConverter{
 	Props: []Prop{"PL"},
-	Scope: RootScope,
+	Scope: AllScope,
 	From: func(n *movetree.Node, prop string, data []string) error {
 		if len(data) != 1 {
 			return fmt.Errorf("requires exactly 1 Value, but had %d: %w", len(data), ErrInitPlayer)
+		}
+		if !isRoot(n) {
+			n.SGFProperties[prop] = data
+			return nil
 		}
 		if n.GameInfo == nil {
 			// For safety, make sure to set create gameinfo if it doesn't exist.

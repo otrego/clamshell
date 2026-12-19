@@ -39,8 +39,8 @@ type Node struct {
 	// used to indicate a pass.
 	Move *move.Move
 
-	// Placements are stones that are used for setup, but actual moves. For
-	// example, handicap stones will be in in placements.
+	// Placements are stones that are used for setup, rather than actual moves.
+	// For example, handicap stones will be in placements.
 	Placements move.List
 
 	// Comment is the comment for the current node.
@@ -65,11 +65,21 @@ func NewNode() *Node {
 	}
 }
 
-// AddChild adds a child node.
+// AddChild adds a child node, and sets the child's parent, move number and
+// variation number.
 func (n *Node) AddChild(nn *Node) {
+	nn.Parent = n
 	nn.moveNum = n.moveNum + 1
 	nn.varNum = len(n.Children)
 	n.Children = append(n.Children, nn)
+}
+
+// Root returns the root of the tree this node belongs to.
+func (n *Node) Root() *Node {
+	for n.Parent != nil {
+		n = n.Parent
+	}
+	return n
 }
 
 // Next gets the next node, given the variation number, returning nil if no node

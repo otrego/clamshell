@@ -1,6 +1,7 @@
 package sgf
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -28,10 +29,14 @@ func FromString(sgf string) *Parser {
 	return FromReader(strings.NewReader(sgf))
 }
 
-// FromReader creates a parser from a string reader.
-func FromReader(r *strings.Reader) *Parser {
+// FromReader creates a parser that reads SGF text from r.
+func FromReader(r io.Reader) *Parser {
+	rr, ok := r.(io.RuneReader)
+	if !ok {
+		rr = bufio.NewReader(r)
+	}
 	return &Parser{
-		rdr: r,
+		rdr: rr,
 	}
 }
 
@@ -73,8 +78,8 @@ func (sd *stateData) flushBuf() string {
 	return o
 }
 
-// parseError creates a parsing error, which fives index, line, col and
-// charector context
+// parseError creates a parsing error, which gives index, line (from 1),
+// column (from 1) and character context
 func (sd *stateData) parseError(msg string) error {
 	return fmt.Errorf(
 		"during state %v, at index %v, line %v, column %v, char '%v'. %v: %w",
@@ -143,7 +148,7 @@ func (p parseState) String() string {
 // error.
 func (p *Parser) Parse() (*movetree.MoveTree, error) {
 	g := movetree.New()
-	stateData := &stateData{}
+	stateData := &stateData{row: 1}
 	pbuf := &propBuffer{}
 
 	// the parser uses a finite state machine to perform parsing, having the
@@ -165,9 +170,9 @@ func (p *Parser) Parse() (*movetree.MoveTree, error) {
 		stateData.idx++
 		stateData.col++
 		stateData.curchar = c
-		if stateData.curchar == newline {
+		if stateData.prevchar == newline {
 			stateData.row++
-			stateData.col = 0
+			stateData.col = 1
 		}
 
 		switch stateData.curstate {
@@ -263,7 +268,6 @@ func handleBetween(stateData *stateData, pbuf *propBuffer) error {
 	} else if stateData.curchar == lparen {
 		// AW[aw][bw] (;B[ab]
 		//            ^
-		pbuf.flush(stateData.curnode)
 		if err := pbuf.flush(stateData.curnode); err != nil {
 			return stateData.parseError(err.Error())
 		}
@@ -272,19 +276,16 @@ func handleBetween(stateData *stateData, pbuf *propBuffer) error {
 	} else if stateData.curchar == scolon {
 		// AW[aw][bw] (;B[ab];W[ac])
 		//             ^     ^
-		pbuf.flush(stateData.curnode)
 		if err := pbuf.flush(stateData.curnode); err != nil {
 			return stateData.parseError(err.Error())
 		}
 		cn := stateData.curnode
 		stateData.curnode = movetree.NewNode()
 		cn.AddChild(stateData.curnode)
-		stateData.curnode.Parent = cn
 		return nil
 	} else if stateData.curchar == rparen {
 		// AW[aw][bw] (;B[ab])
 		//                   ^
-		pbuf.flush(stateData.curnode)
 		if err := pbuf.flush(stateData.curnode); err != nil {
 			return stateData.parseError(err.Error())
 		}

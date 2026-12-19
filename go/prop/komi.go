@@ -5,24 +5,32 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/otrego/clamshell/go/movetree"
 )
 
-var ErrKomi = errors.New("error converting komi proprtey KM")
+var ErrKomi = errors.New("error converting komi property KM")
 
 // komiConv converts the komi property KM.
+//
+// Any finite number is accepted. Most games use whole or half points, but
+// records in the wild also carry negative komi (reverse komi in handicap
+// games) and quarter points (7.5 written as 3.75 by servers that count in
+// stones), and a game record should not be unreadable because of them.
 var komiConv = &SGFConverter{
 	Props: []Prop{"KM"},
 	Scope: RootScope,
 	From: func(n *movetree.Node, prop string, data []string) error {
-		komi, err := strconv.ParseFloat(data[0], 64)
-		if err != nil {
-			return err
+		if len(data) != 1 {
+			return fmt.Errorf("requires exactly 1 value, but had %d: %w", len(data), ErrKomi)
 		}
-		_, fp := math.Modf(komi)
-		if !(fp == 0.5 || fp == 0.0) {
-			return fmt.Errorf("value was %f, but the only decimal-value allowed for komi is .0 or .5: %w", komi, ErrKomi)
+		komi, err := strconv.ParseFloat(strings.TrimSpace(data[0]), 64)
+		if err != nil {
+			return fmt.Errorf("parsing %q as a number: %v: %w", data[0], err, ErrKomi)
+		}
+		if math.IsNaN(komi) || math.IsInf(komi, 0) {
+			return fmt.Errorf("value %q is not a finite number: %w", data[0], ErrKomi)
 		}
 		if n.GameInfo == nil {
 			// For safety, make sure to set create gameinfo if it doesn't exist.
@@ -40,11 +48,15 @@ var komiConv = &SGFConverter{
 			return "", nil
 		}
 		komi := *n.GameInfo.Komi
-		_, fp := math.Modf(komi)
-		if !(fp == 0.5 || fp == 0.0) {
-			return "", fmt.Errorf("komi value %f, but the only decimal-value allowed for komi is .0 or .5: %w", komi, ErrKomi)
+		if math.IsNaN(komi) || math.IsInf(komi, 0) {
+			return "", fmt.Errorf("komi value %f is not a finite number: %w", komi, ErrKomi)
 		}
-		s := strconv.FormatFloat(komi, 'f', 1, 64)
-		return fmt.Sprintf("KM[%s]", s), nil
+		// Whole and half points are written with one decimal ("6.5", "0.0");
+		// anything else with as many digits as it needs.
+		prec := -1
+		if komi*2 == math.Trunc(komi*2) {
+			prec = 1
+		}
+		return fmt.Sprintf("KM[%s]", strconv.FormatFloat(komi, 'f', prec, 64)), nil
 	},
 }
