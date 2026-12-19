@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
+	"github.com/golang/glog"
 	"github.com/google/uuid"
+	"github.com/otrego/clamshell/go/color"
 	"github.com/otrego/clamshell/go/move"
 	"github.com/otrego/clamshell/go/movetree"
 	"github.com/otrego/clamshell/go/point"
@@ -108,7 +111,11 @@ type movetreeConverter struct {
 	g *movetree.MoveTree
 }
 
-// point converts a point to a GTP point
+// point converts a point to a GTP point.
+//
+// Columns are lettered from the left, skipping I. Rows are numbered from the
+// bottom of the board, which is the opposite of the SGF convention used by
+// point.Point, where y=0 is the top row. So {0,0} on a 19x19 board is A19.
 func (gc *movetreeConverter) point(pt *point.Point) string {
 	if pt == nil {
 		// We treat nil points as passes.
@@ -122,7 +129,7 @@ func (gc *movetreeConverter) point(pt *point.Point) string {
 		// I is strictly not allowed.
 		val++
 	}
-	return fmt.Sprintf("%c%d", val, pt.Y()+1)
+	return fmt.Sprintf("%c%d", val, gc.boardSize()-pt.Y())
 }
 
 // move converts from a movetree-move to a move-array with a GTP Point. This is a
@@ -144,8 +151,9 @@ func (gc *movetreeConverter) initialStones() []Move {
 // initialPlayer sets the initial player. By default, katago assumes
 // black-to-play, so this isn't necessary.
 func (gc *movetreeConverter) initialPlayer() string {
-	if val, ok := gc.g.Root.SGFProperties["PL"]; ok && len(val) > 0 {
-		return val[0]
+	if gi := gc.g.Root.GameInfo; gi != nil {
+		// The SGF parser stores the root PL property here.
+		return string(gi.Player)
 	}
 	return ""
 }
@@ -153,39 +161,71 @@ func (gc *movetreeConverter) initialPlayer() string {
 // mainBranchMoves gets moves along the primary branch (0th-variation).
 func (gc *movetreeConverter) mainBranchMoves(startFrom, maxMove int) []Move {
 	out := []Move{}
-	idx := 0
 	for n := gc.g.Root; ; n = n.Children[0] {
 		if maxMove > 0 && n.MoveNum() > (maxMove+startFrom-1) {
 			break
 		}
-		if n.Move != nil {
+		if n.Move != nil && n.Move.Color() != color.Empty {
 			out = append(out, gc.move(n.Move))
 		}
 		if len(n.Children) == 0 {
 			// No more children; terminate traversal.
 			break
 		}
-		idx++
 	}
 	return out
 }
 
-// rules gets the relevant rule-set, returning TrompTaylorRules if not provided.
+// knownRules are the rule-set names katago accepts.
+var knownRules = map[Rules]bool{
+	TrompTaylorRules: true,
+	ChineseRules:     true,
+	ChineseOGSRules:  true,
+	"chinese-kgs":    true,
+	Japanese:         true,
+	"korean":         true,
+	"aga":            true,
+	"bga":            true,
+	"french":         true,
+	NewZealandRules:  true,
+	"stone-scoring":  true,
+	"aga-button":     true,
+}
+
+// rules gets the relevant rule-set from the SGF RU property, returning
+// TrompTaylorRules if it is not provided or is not one katago knows. SGF
+// files spell the names freely ("Japanese", "Chinese", "NZ"), so the value is
+// normalized first; an unknown name would make katago reject the whole query.
 func (gc *movetreeConverter) rules() Rules {
-	if val, ok := gc.g.Root.SGFProperties["RU"]; ok && len(val) > 0 {
-		return Rules(val[0])
+	val, ok := gc.g.Root.SGFProperties["RU"]
+	if !ok || len(val) == 0 {
+		return TrompTaylorRules
 	}
+	name := strings.ToLower(strings.TrimSpace(val[0]))
+	name = strings.ReplaceAll(name, " ", "-")
+	switch name {
+	case "nz":
+		name = string(NewZealandRules)
+	case "tromp/taylor":
+		name = string(TrompTaylorRules)
+	}
+	if knownRules[Rules(name)] {
+		return Rules(name)
+	}
+	glog.Warningf("unknown rules %q; using %s", val[0], TrompTaylorRules)
 	return TrompTaylorRules
 }
 
 // komi gets the komi value, parsed as a float. Note that the decimal-part can
 // only be exactl 0.5 or 0.
 func (gc *movetreeConverter) komi() (*float64, error) {
-	if gc.g.Root.GameInfo.Komi != nil {
+	if gc.g.Root.GameInfo != nil && gc.g.Root.GameInfo.Komi != nil {
 
 		km := *gc.g.Root.GameInfo.Komi
 
+		// Modf keeps the sign, so compare the size of the fraction.
 		_, fp := math.Modf(km)
+		fp = math.Abs(fp)
 		if !(fp == 0.5 || fp == 0.0) {
 			return nil, fmt.Errorf("the only decimal-value allowed for komi is 0.0 or 0.5. komi was %f: %w", km, ErrQueryCreation)
 		}
@@ -197,11 +237,10 @@ func (gc *movetreeConverter) komi() (*float64, error) {
 // boardSize gets the size of the go board. Only sizes ups to 25 are allowed,
 // but should typically be 19, 13, or 9.
 func (gc *movetreeConverter) boardSize() int {
-	sz := gc.g.Root.GameInfo.Size
-	if sz == 0 {
-		sz = 19
+	if gi := gc.g.Root.GameInfo; gi != nil && gi.Size != 0 {
+		return gi.Size
 	}
-	return sz
+	return 19
 }
 
 // analyzeMainBranch analyzes the main branch of the movetree.
@@ -275,6 +314,9 @@ func defaultOptions(opts *QueryOptions) *QueryOptions {
 
 // AnalysisQueryFromGame creates a Katago query object from a go-game.
 func AnalysisQueryFromGame(g *movetree.MoveTree, inOpts *QueryOptions) (*Query, error) {
+	if g == nil || g.Root == nil {
+		return nil, fmt.Errorf("movetree has no root node: %w", ErrQueryCreation)
+	}
 	q := NewQuery()
 	gc := &movetreeConverter{g: g}
 	opts := defaultOptions(inOpts)

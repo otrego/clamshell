@@ -2,9 +2,11 @@ package katago
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/otrego/clamshell/go/movetree"
 	"github.com/otrego/clamshell/go/sgf"
 )
 
@@ -71,10 +73,10 @@ func TestCreateAnalysis(t *testing.T) {
 			expQuery: func() *Query {
 				q := defaultQuery()
 				q.Moves = []Move{
-					Move{"B", "A1"},
-					Move{"W", "B2"},
-					Move{"B", "C3"},
-					Move{"W", "D4"},
+					Move{"B", "A19"},
+					Move{"W", "B18"},
+					Move{"B", "C17"},
+					Move{"W", "D16"},
 				}
 				q.AnalyzeTurns = []int{1, 2, 3, 4}
 				return q
@@ -89,10 +91,10 @@ func TestCreateAnalysis(t *testing.T) {
 			expQuery: func() *Query {
 				q := defaultQuery()
 				q.Moves = []Move{
-					Move{"B", "A1"},
-					Move{"W", "B2"},
-					Move{"B", "C3"},
-					Move{"W", "D4"},
+					Move{"B", "A19"},
+					Move{"W", "B18"},
+					Move{"B", "C17"},
+					Move{"W", "D16"},
 				}
 				q.AnalyzeTurns = []int{3, 4}
 				return q
@@ -107,8 +109,8 @@ func TestCreateAnalysis(t *testing.T) {
 			expQuery: func() *Query {
 				q := defaultQuery()
 				q.Moves = []Move{
-					Move{"B", "A1"},
-					Move{"W", "B2"},
+					Move{"B", "A19"},
+					Move{"W", "B18"},
 				}
 				q.AnalyzeTurns = []int{1, 2}
 				return q
@@ -149,5 +151,115 @@ func TestCreateAnalysis(t *testing.T) {
 			// For pasting into katago:
 			// t.Error(gjs)
 		})
+	}
+}
+
+func queryFromSGF(t *testing.T, rawSgf string) *Query {
+	t.Helper()
+	g, err := sgf.Parse(rawSgf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := AnalysisQueryFromGame(g, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
+// GTP rows are numbered from the bottom of the board; SGF rows from the top.
+func TestGTPPoints(t *testing.T) {
+	testCases := []struct {
+		desc string
+		sgf  string
+		exp  []Move
+	}{
+		{
+			desc: "19x19 corners and the column after H",
+			sgf:  "(;GM[1];B[aa];W[sa];B[as];W[ss];B[hd];W[id])",
+			exp:  []Move{{"B", "A19"}, {"W", "T19"}, {"B", "A1"}, {"W", "T1"}, {"B", "H16"}, {"W", "J16"}},
+		},
+		{
+			desc: "9x9",
+			sgf:  "(;GM[1]SZ[9];B[aa];W[ii];B[ee])",
+			exp:  []Move{{"B", "A9"}, {"W", "J1"}, {"B", "E5"}},
+		},
+		{
+			desc: "pass",
+			sgf:  "(;GM[1]SZ[9];B[cc];W[])",
+			exp:  []Move{{"B", "C7"}, {"W", "pass"}},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			q := queryFromSGF(t, tc.sgf)
+			if !reflect.DeepEqual(q.Moves, tc.exp) {
+				t.Errorf("got moves %v, expected %v", q.Moves, tc.exp)
+			}
+		})
+	}
+}
+
+func TestQueryInitialStonesAndPlayer(t *testing.T) {
+	q := queryFromSGF(t, "(;GM[1]SZ[9]AB[cc][gg]PL[W];W[ee])")
+	if exp := []Move{{"B", "C7"}, {"B", "G3"}}; !reflect.DeepEqual(q.InitialStones, exp) {
+		t.Errorf("got initial stones %v, expected %v", q.InitialStones, exp)
+	}
+	if q.InitialPlayer != "W" {
+		t.Errorf("got initial player %q, expected W", q.InitialPlayer)
+	}
+	if q := queryFromSGF(t, "(;GM[1];B[aa])"); q.InitialPlayer != "" {
+		t.Errorf("got initial player %q, expected it to be unset", q.InitialPlayer)
+	}
+}
+
+func TestQueryRules(t *testing.T) {
+	for ru, exp := range map[string]Rules{
+		"Japanese":     Japanese,
+		"japanese":     Japanese,
+		" Chinese ":    ChineseRules,
+		"AGA":          "aga",
+		"Korean":       "korean",
+		"NZ":           NewZealandRules,
+		"New Zealand":  NewZealandRules,
+		"Tromp-Taylor": TrompTaylorRules,
+		"house rules":  TrompTaylorRules,
+	} {
+		q := queryFromSGF(t, "(;GM[1]RU["+ru+"];B[aa])")
+		if q.Rules != exp {
+			t.Errorf("RU[%s]: got rules %q, expected %q", ru, q.Rules, exp)
+		}
+	}
+}
+
+func TestQueryKomi(t *testing.T) {
+	for _, tc := range []struct {
+		km     string
+		exp    float64
+		expErr error
+	}{
+		{km: "6.5", exp: 6.5},
+		{km: "0", exp: 0},
+		{km: "-5.5", exp: -5.5},
+		{km: "3.75", expErr: ErrQueryCreation},
+	} {
+		g, err := sgf.Parse("(;GM[1]KM[" + tc.km + "];B[aa])")
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := AnalysisQueryFromGame(g, nil)
+		if !errors.Is(err, tc.expErr) {
+			t.Errorf("KM[%s]: got err %v, expected %v", tc.km, err, tc.expErr)
+			continue
+		}
+		if err == nil && (q.Komi == nil || *q.Komi != tc.exp) {
+			t.Errorf("KM[%s]: got komi %v, expected %v", tc.km, q.Komi, tc.exp)
+		}
+	}
+}
+
+func TestQueryFromEmptyTree(t *testing.T) {
+	if _, err := AnalysisQueryFromGame(&movetree.MoveTree{}, nil); !errors.Is(err, ErrQueryCreation) {
+		t.Errorf("got err %v, expected ErrQueryCreation", err)
 	}
 }
