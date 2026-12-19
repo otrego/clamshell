@@ -21,7 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/golang/glog"
@@ -30,10 +30,8 @@ import (
 )
 
 var (
-	storageProvider = flag.String("storage_provider", "", "Storage provider where analyzed games will be stored. Optional {localdisk|gcp}. Default is localdisk")
+	storageProvider = flag.String("storage_provider", "", "Storage provider where analyzed games will be stored. Only localdisk (the default) is implemented.")
 	outputDir       = flag.String("output_dir", "", "Directory for returning the processed SGFs. By default, uses current directory")
-	bucket          = flag.String("bucket", "", "The bucket for CloudStorage of analyzed games. This param is optional.")
-	bucketPrefix    = flag.String("bucket_prefix", "", "Dictates the path within the bucket where games wil be stored. Required if the bucket parameter is supplied.")
 	modelFlag       = flag.String("model", "", "The model to use for katago. If not set, looks for env var $KATAGO_MODEL. Example: g170-b10c128-s197428736-d67404019.bin.gz")
 	configFlag      = flag.String("config", "", "The analysis config file to use. If not set, looks for env var $KATAGO_ANALYSIS_CONFIG. Example: analysis_example.cfg")
 	analysisThreads = flag.Int("analysis_threads", 8, "The number of analysis threads")
@@ -71,53 +69,61 @@ func main() {
 		glog.Exit("No SGF files specified -- must be specified as args to katalyze")
 	}
 
+	// Check everything that can be checked before paying for katago's
+	// startup.
+	if *storageProvider != "" && *storageProvider != "localdisk" {
+		glog.Exitf("storage provider %q is not implemented; only localdisk is", *storageProvider)
+	}
+	store, err := getDiskStore()
+	if err != nil {
+		glog.Exit(err)
+	}
+
 	an := katago.New(model, analysisConfig, *analysisThreads)
 	if err = an.Start(); err != nil {
 		glog.Exitf("error booting Katago: %v", err)
-	}
-	var store storage.Filestore
-	if storageProvider != nil && *storageProvider == "gcp" {
-		glog.Exitf("CloudStorage is not yet implemented")
-	} else {
-		store, err = getDiskStore()
-	}
-	if err != nil {
-		glog.Exit(err)
 	}
 	proc := &problemProcessor{
 		an: an,
 		fs: store,
 	}
 
-	if err = proc.genProblems(files); err != nil {
-		glog.Exitf("error processing files: %v", err)
+	// glog.Exit does not run deferred calls, so stop katago explicitly on
+	// both paths rather than leave the process behind.
+	genErr := proc.genProblems(files)
+	if err := an.Stop(); err != nil {
+		glog.Warningf("stopping katago: %v", err)
 	}
-
-	an.Stop()
+	if genErr != nil {
+		glog.Exitf("error processing files: %v", genErr)
+	}
 }
 
 func getDiskStore() (storage.Filestore, error) {
-	cwd, err := os.Getwd()
+	outDir, err := resolveOutputDir(*outputDir)
 	if err != nil {
 		return nil, err
-	}
-	outDir := cwd
-	if *outputDir != "" {
-		outDir = path.Join(cwd, *outputDir)
-		if _, errz := os.Stat(outDir); os.IsNotExist(errz) {
-			os.Mkdir(outDir, storage.DefaultDirPerms)
-		} else if errz != nil {
-			glog.Exit(errz)
-		}
 	}
 	glog.Infof("Writing files to output dir %v", outDir)
-	storage, err := storage.NewDiskStore(outDir)
-	if err != nil {
-		return nil, err
-	}
-	return storage, nil
+	return storage.NewDiskStore(outDir)
 }
 
+// resolveOutputDir returns the directory to write to, creating it if needed.
+// An empty dir means the current directory; a relative one is taken from the
+// current directory.
+func resolveOutputDir(dir string) (string, error) {
+	outDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(outDir, storage.DefaultDirPerms); err != nil {
+		return "", fmt.Errorf("error creating output dir %v: %v", outDir, err)
+	}
+	return outDir, nil
+}
+
+// filterSGFs expands the arguments into SGF files. A directory stands for the
+// .sgf files directly inside it; other files are ignored.
 func filterSGFs(args []string) ([]string, error) {
 	var out []string
 	for _, fname := range args {
@@ -134,13 +140,15 @@ func filterSGFs(args []string) ([]string, error) {
 				return nil, fmt.Errorf("error reading dir %v: %v", fname, err)
 			}
 			for _, l := range list {
-				files = append(files, path.Join(fname, l.Name()))
+				if !l.IsDir() {
+					files = append(files, filepath.Join(fname, l.Name()))
+				}
 			}
 		case m.IsRegular():
 			files = []string{fname}
 		}
 		for _, fin := range files {
-			if strings.HasSuffix(fin, ".sgf") {
+			if strings.EqualFold(filepath.Ext(fin), ".sgf") {
 				out = append(out, fin)
 			}
 		}

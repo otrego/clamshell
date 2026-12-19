@@ -23,7 +23,7 @@ func serializeHelper(n *movetree.Node) (string, error) {
 	var sb strings.Builder
 	s, err := writeNode(n)
 	if err != nil {
-		return "", nil
+		return "", err
 	}
 	sb.WriteString(s)
 

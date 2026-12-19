@@ -3,6 +3,10 @@ package katago
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"strconv"
@@ -15,8 +19,21 @@ import (
 
 const katagoReadyStr = "Started, ready to begin handling requests"
 
-const collectorTimeout = 2 * time.Second
-const maxCollectorTimeout = 30 * time.Second
+// stopTimeout is how long Stop waits for katago to exit on its own after its
+// input is closed before killing it.
+const stopTimeout = 10 * time.Second
+
+// maxLineBytes bounds a single line of katago output. Responses carry a
+// principal variation for every candidate move and can be far larger than
+// bufio.Scanner's 64 KiB default.
+const maxLineBytes = 64 << 20
+
+// stderrTailLines is how many of katago's last stderr lines are kept to
+// explain a failed start.
+const stderrTailLines = 20
+
+// ErrAnalyzer is returned for failures of the katago process or its replies.
+var ErrAnalyzer = errors.New("katago analyzer error")
 
 // Analyzer is a katago-analyzer.
 type Analyzer struct {
@@ -26,249 +43,373 @@ type Analyzer struct {
 	// Config is the path to the config file.
 	config string
 
-	// Number of analysis threads. Defaults to 16 if not specified.
+	// Number of analysis threads.
 	analysisThreads int
 
-	cmd *exec.Cmd
+	// newCmd builds the katago command. It is replaced in tests.
+	newCmd func() *exec.Cmd
 
-	// Standard IO Processing for child preocess
-	stdinQuit    chan int
-	stdinWrite   chan string
-	katagoOutput chan string
+	// writeMu serializes writes to katago's stdin. It is separate from mu so
+	// that a blocked write can never stop the output reader.
+	writeMu sync.Mutex
 
-	// collectors aggregate output from Katago
-	collectorQuit          chan int
-	analysisSizeMap        sync.Map
-	outputResultCollection map[string]*AnalysisList
-	outputResultCondition  *sync.Cond
+	mu         sync.Mutex
+	started    bool
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	pending    map[string]*pendingQuery
+	procErr    error // set once katago's output has ended
+	stderrTail []string
 
-	// Wait group to wait until Katago has booted and proces the katagoReadyStr
-	bootWait sync.WaitGroup
+	// ready is closed when katago reports it is ready for queries.
+	ready     chan struct{}
+	readyOnce sync.Once
+	// stdoutDone and stderrDone are closed when the readers reach EOF, which
+	// happens when the process exits.
+	stdoutDone chan struct{}
+	stderrDone chan struct{}
+
+	stopOnce sync.Once
+	stopErr  error
+}
+
+// pendingQuery collects the results of one query until all have arrived.
+type pendingQuery struct {
+	want   int // number of turns asked for
+	seen   int
+	got    AnalysisList
+	result chan queryResult // buffered, so delivery never blocks
+}
+
+type queryResult struct {
+	list AnalysisList
+	err  error
 }
 
 // New creates a new analyzer. Before being used, the Start() must be called.
 func New(model string, configPath string, analysisThreads int) *Analyzer {
 	an := &Analyzer{
-		model:                  model,
-		config:                 configPath,
-		analysisThreads:        analysisThreads,
-		stdinQuit:              make(chan int),
-		stdinWrite:             make(chan string),
-		katagoOutput:           make(chan string),
-		collectorQuit:          make(chan int),
-		outputResultCollection: make(map[string]*AnalysisList),
-		outputResultCondition:  sync.NewCond(&sync.Mutex{}),
+		model:           model,
+		config:          configPath,
+		analysisThreads: analysisThreads,
+		pending:         make(map[string]*pendingQuery),
+		ready:           make(chan struct{}),
+		stdoutDone:      make(chan struct{}),
+		stderrDone:      make(chan struct{}),
 	}
-	an.cmd = an.createCmd()
+	an.newCmd = an.createCmd
 	return an
 }
 
-// Start the Katago Analyzer and ensures that it's ready to receive input.
+// Start the Katago Analyzer and ensures that it's ready to receive input. It
+// returns an error if katago cannot be started or exits before it is ready.
 func (an *Analyzer) Start() error {
+	an.mu.Lock()
+	if an.started {
+		an.mu.Unlock()
+		return fmt.Errorf("%w: analyzer was already started", ErrAnalyzer)
+	}
+	an.started = true
+	an.mu.Unlock()
+
 	glog.Info("Starting Katago analyzer")
 	glog.Infof("Using model %q", an.model)
-	glog.Infof("Using gtp config %q", an.config)
-	an.bootWait.Add(1)
+	glog.Infof("Using analysis config %q", an.config)
 
-	go an.resultCollector()
-	err := an.startAnalyzerIO()
+	cmd := an.newCmd()
+	// Note: Pipes must be created before the command is run.
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
 	}
 
-	glog.V(2).Infof("Executing katago command: %v", an.cmd)
-
-	err = an.cmd.Start()
-	if err != nil {
-		return err
+	glog.V(2).Infof("Executing katago command: %v", cmd)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("%w: starting katago: %v", ErrAnalyzer, err)
 	}
+	an.mu.Lock()
+	an.cmd = cmd
+	an.stdin = stdin
+	an.mu.Unlock()
 
-	an.bootWait.Wait()
-	glog.Info("Katago Startup Complete")
-	return nil
+	go an.readStderr(stderr)
+	go an.readStdout(stdout)
+
+	select {
+	case <-an.ready:
+		glog.Info("Katago Startup Complete")
+		return nil
+	case <-an.stdoutDone:
+		// Katago exited without ever becoming ready, for example because the
+		// model or config file could not be read.
+		<-an.stderrDone
+		waitErr := cmd.Wait()
+		an.mu.Lock()
+		tail := strings.Join(an.stderrTail, "\n")
+		an.mu.Unlock()
+		return fmt.Errorf("%w: katago exited before it was ready (%v); its last output was:\n%s", ErrAnalyzer, waitErr, tail)
+	}
 }
 
-// AnalyzeGame is a synchronous request for Katago to process a game
+// AnalyzeGame is a synchronous request for Katago to process a game. It
+// returns one result per analyzed turn, sorted by turn number.
 func (an *Analyzer) AnalyzeGame(q *Query) (*AnalysisList, error) {
-	an.bootWait.Wait()
+	return an.AnalyzeGameContext(context.Background(), q)
+}
 
-	// We need to know the number of analyzed moves..
-	json, err := q.ToJSON()
+// AnalyzeGameContext is AnalyzeGame with a context, which can be used to give
+// up on a query after a deadline. It returns an error, rather than waiting
+// forever, if katago rejects the query or exits.
+func (an *Analyzer) AnalyzeGameContext(ctx context.Context, q *Query) (*AnalysisList, error) {
+	if q == nil || q.ID == "" {
+		return nil, fmt.Errorf("%w: a query must have an ID", ErrAnalyzer)
+	}
+	data, err := q.ToJSON()
 	if err != nil {
 		return nil, err
 	}
 
-	jsonStr := string(json)
-	if jsonStr[len(jsonStr)-1:] != "\n" {
-		jsonStr = jsonStr + "\n"
+	// Katago answers once per analyzed turn, or once for the final position
+	// when no turns are listed.
+	want := len(q.AnalyzeTurns)
+	if want == 0 {
+		want = 1
+	}
+	pq := &pendingQuery{want: want, result: make(chan queryResult, 1)}
+
+	an.mu.Lock()
+	switch {
+	case an.stdin == nil:
+		an.mu.Unlock()
+		return nil, fmt.Errorf("%w: analyzer has not been started", ErrAnalyzer)
+	case an.procErr != nil:
+		err := an.procErr
+		an.mu.Unlock()
+		return nil, err
+	case an.pending[q.ID] != nil:
+		an.mu.Unlock()
+		return nil, fmt.Errorf("%w: a query with ID %q is already running", ErrAnalyzer, q.ID)
+	}
+	an.pending[q.ID] = pq
+	stdin := an.stdin
+	an.mu.Unlock()
+
+	an.writeMu.Lock()
+	_, err = stdin.Write(append(data, '\n'))
+	an.writeMu.Unlock()
+	if err != nil {
+		an.forget(q.ID)
+		return nil, fmt.Errorf("%w: writing query to katago: %v", ErrAnalyzer, err)
 	}
 
-	// Run the Katago Analysis and wait for the result
-	an.analysisSizeMap.Store(q.ID, len(q.AnalyzeTurns))
-	an.stdinWrite <- jsonStr
-	analysis := an.readCollectedResult(q.ID)
-	an.analysisSizeMap.Delete(q.ID)
-	return analysis, nil
+	select {
+	case r := <-pq.result:
+		if r.err != nil {
+			return nil, r.err
+		}
+		return &r.list, nil
+	case <-ctx.Done():
+		an.forget(q.ID)
+		return nil, ctx.Err()
+	}
 }
 
-// writeCollectedResult writes results to the synchronized map and broadcasts.
-func (an *Analyzer) writeCollectedResult(analysisID string, al *AnalysisList) {
-	glog.V(3).Infof("writeCollectedResult Outputting AnalysisList for %s", analysisID)
-	an.outputResultCondition.L.Lock()
-	an.outputResultCollection[analysisID] = al
-	an.outputResultCondition.L.Unlock()
-	an.outputResultCondition.Broadcast()
+// forget drops a query that will no longer be waited for.
+func (an *Analyzer) forget(id string) {
+	an.mu.Lock()
+	delete(an.pending, id)
+	an.mu.Unlock()
 }
 
-// readCollectedResult waits for a completed and compiled AnalysisList and pops it.
-func (an *Analyzer) readCollectedResult(analysisID string) *AnalysisList {
-	glog.V(2).Infof("Read collector started")
+// finish delivers the outcome of one query.
+func (an *Analyzer) finish(id string, err error) {
+	an.mu.Lock()
+	pq := an.pending[id]
+	delete(an.pending, id)
+	an.mu.Unlock()
+	if pq == nil {
+		return
+	}
+	if err != nil {
+		pq.result <- queryResult{err: err}
+		return
+	}
+	pq.got.Sort()
+	pq.result <- queryResult{list: pq.got}
+}
 
-	an.outputResultCondition.L.Lock()
-	_, ok := an.outputResultCollection[analysisID]
-	for !ok {
-		an.outputResultCondition.Wait()
-		_, ok = an.outputResultCollection[analysisID]
-		glog.V(3).Infof("readCollectedResult Woke! %v", an.outputResultCollection[analysisID])
+// failAll fails every outstanding query, and, when the process has ended,
+// every later one.
+func (an *Analyzer) failAll(err error, processEnded bool) {
+	an.mu.Lock()
+	pending := an.pending
+	an.pending = make(map[string]*pendingQuery)
+	if processEnded {
+		an.procErr = err
+	}
+	an.mu.Unlock()
+	for _, pq := range pending {
+		pq.result <- queryResult{err: err}
+	}
+}
+
+// responseHeader holds the fields that say what kind of line katago sent.
+type responseHeader struct {
+	ID             string `json:"id"`
+	Error          string `json:"error"`
+	Warning        string `json:"warning"`
+	Field          string `json:"field"`
+	IsDuringSearch bool   `json:"isDuringSearch"`
+	NoResults      bool   `json:"noResults"`
+}
+
+// handleLine takes one line of katago's output and decides what to do with
+// it.
+func (an *Analyzer) handleLine(line []byte) {
+	if len(strings.TrimSpace(string(line))) == 0 {
+		return
+	}
+	var head responseHeader
+	if err := json.Unmarshal(line, &head); err != nil {
+		glog.Warningf("katago stdout: ignoring a line that is not JSON: %.200s", line)
+		return
 	}
 
-	glog.V(3).Infof("readCollectedResult Was notified and found AnalysisList for %s", analysisID)
-	result := an.outputResultCollection[analysisID]
-	delete(an.outputResultCollection, analysisID)
-	an.outputResultCondition.L.Unlock()
-	return result
-}
+	switch {
+	case head.Warning != "":
+		// A warning does not stop the query; its results still follow.
+		glog.Warningf("katago warning for query %q, field %q: %s", head.ID, head.Field, head.Warning)
+		return
+	case head.Error != "":
+		err := fmt.Errorf("%w: katago rejected the query: %s", ErrAnalyzer, head.Error)
+		if head.Field != "" {
+			err = fmt.Errorf("%w (field %q)", err, head.Field)
+		}
+		if head.ID != "" {
+			an.finish(head.ID, err)
+		} else {
+			// Katago could not tell which query was at fault, so no caller
+			// may be left waiting.
+			an.failAll(err, false)
+		}
+		return
+	case head.IsDuringSearch:
+		return // a partial result; the final one follows
+	}
 
-// collector is a go-func for
-func (an *Analyzer) resultCollector() {
-	res := make(map[string]AnalysisList)
-	for {
-		select {
-		case <-an.collectorQuit:
-			// Great! Timeout happened; stop collecting because we can.
-			glog.V(2).Info("resultCollector: Received shutdown signal - returning")
+	var res *AnalysisResult
+	if !head.NoResults {
+		var err error
+		if res, err = ParseAnalysis(string(line)); err != nil {
+			an.finish(head.ID, fmt.Errorf("%w: decoding katago result: %v", ErrAnalyzer, err))
 			return
-		case output := <-an.katagoOutput:
-			an.processKatagoOutput(output, res)
 		}
 	}
-}
 
-// processKatagoOutput takes the raw string-output from katago and decides what
-// to do with it.
-func (an *Analyzer) processKatagoOutput(output string, resultStorage map[string]AnalysisList) {
-	if strings.Contains(output, "error") {
-		glog.Warningf("resultCollector: Katago had an error: %v", output)
+	an.mu.Lock()
+	pq := an.pending[head.ID]
+	done := false
+	if pq != nil {
+		if res != nil {
+			pq.got = append(pq.got, res)
+		}
+		pq.seen++
+		done = pq.seen >= pq.want
+		glog.V(3).Infof("katago: %d/%d results for query %s", pq.seen, pq.want, head.ID)
+	}
+	an.mu.Unlock()
+
+	if pq == nil {
+		glog.Warningf("katago stdout: result for unknown query %q", head.ID)
 		return
 	}
-
-	glog.V(3).Infof("Collected %s", output)
-	res, err := ParseAnalysis(output)
-	if err != nil {
-		glog.Warningf("resultCollector: Error decoding analysis: %s", output)
-	}
-
-	// Add the current result to the AnalysisList
-	al := resultStorage[res.ID]
-	resultStorage[res.ID] = append(al, res)
-
-	// If we've collected all the results for this analysis run, notify the caller.
-	sizeLookup, ok := an.analysisSizeMap.Load(res.ID)
-
-	if !ok {
-		glog.Warningf("resultCollector: Expected to find number of results for analysis run, but did not. Run ID: %s", res.ID)
-		return
-	}
-
-	expectedNumResults := sizeLookup.(int)
-	actualNumResults := len(resultStorage[res.ID])
-	glog.V(3).Infof("resultCollector: found %d/%d expected analysis results for %s", actualNumResults, expectedNumResults, res.ID)
-	if actualNumResults >= expectedNumResults {
-		glog.V(3).Infof("resultCollector: found sufficent results to return for %s", res.ID)
-		resultSlice := resultStorage[res.ID]
-		an.writeCollectedResult(res.ID, &resultSlice)
-		delete(resultStorage, res.ID)
+	if done {
+		an.finish(head.ID, nil)
 	}
 }
 
-// Stop the Katago Analyzer and the goroutines
+// Stop the Katago Analyzer and wait for the process to exit. Queries still
+// running are failed. Stop is safe to call more than once.
 func (an *Analyzer) Stop() error {
-	glog.Infof("Shutting down Katago analyzer")
-	an.stdinQuit <- 1
-	an.collectorQuit <- 1
-	return nil
+	an.stopOnce.Do(func() {
+		an.mu.Lock()
+		cmd, stdin := an.cmd, an.stdin
+		an.mu.Unlock()
+		if cmd == nil {
+			return // never started
+		}
+		glog.Infof("Shutting down Katago analyzer")
+
+		// Katago exits when its input is closed.
+		stdin.Close()
+		killed := false
+		select {
+		case <-an.stdoutDone:
+		case <-time.After(stopTimeout):
+			glog.Warningf("katago did not exit within %v; killing it", stopTimeout)
+			killed = true
+			cmd.Process.Kill()
+			<-an.stdoutDone
+		}
+		<-an.stderrDone
+		if err := cmd.Wait(); err != nil && !killed {
+			an.stopErr = fmt.Errorf("%w: katago exited with %v", ErrAnalyzer, err)
+		}
+	})
+	return an.stopErr
 }
 
-// Cmd creates the Katago analysis command.
+// createCmd creates the Katago analysis command.
 func (an *Analyzer) createCmd() *exec.Cmd {
 	return exec.Command("katago", "analysis", "-model", an.model, "-config", an.config, "-analysis-threads", strconv.Itoa(an.analysisThreads))
 }
 
-func (an *Analyzer) startAnalyzerIO() error {
-	// Note: Pipes must be created before the command is run.
-	stderr, err := an.cmd.StderrPipe()
-	if err != nil {
-		return err
-	}
-	go an.stdErrReader(stderr)
-
-	stdout, err := an.cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	go an.stdOutReader(stdout)
-
-	stdin, err := an.cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	go an.stdInWriter(stdin)
-	return nil
-}
-
-func (an *Analyzer) stdErrReader(stderr io.ReadCloser) {
-	defer stderr.Close()
+func (an *Analyzer) readStderr(stderr io.Reader) {
+	defer close(an.stderrDone)
 	glog.V(3).Infof("katago stderr: started")
 	scanner := bufio.NewScanner(stderr)
-	var currentText string
+	scanner.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
 	for scanner.Scan() {
-		currentText = scanner.Text()
+		text := scanner.Text()
+		glog.V(2).Infof("katago stderr: %v\n", text)
 
-		if strings.Contains(currentText, katagoReadyStr) {
-			glog.V(2).Infof("katago stderr: Katago ready-string found; ready to process input.")
-			an.bootWait.Done()
+		an.mu.Lock()
+		an.stderrTail = append(an.stderrTail, text)
+		if len(an.stderrTail) > stderrTailLines {
+			an.stderrTail = an.stderrTail[1:]
 		}
-		glog.V(2).Infof("katago stderr: %v\n", currentText)
+		an.mu.Unlock()
+
+		if strings.Contains(text, katagoReadyStr) {
+			glog.V(2).Infof("katago stderr: Katago ready-string found; ready to process input.")
+			an.readyOnce.Do(func() { close(an.ready) })
+		}
 	}
 	glog.V(2).Infof("katago stderr: returned")
 }
 
-func (an *Analyzer) stdOutReader(stdout io.ReadCloser) {
-	defer stdout.Close()
+func (an *Analyzer) readStdout(stdout io.Reader) {
+	defer close(an.stdoutDone)
 	glog.V(2).Infof("katago stdout: started")
 	scanner := bufio.NewScanner(stdout)
-	var currentText string
+	scanner.Buffer(make([]byte, 0, 64<<10), maxLineBytes)
 	for scanner.Scan() {
-		currentText = scanner.Text()
-		glog.V(3).Infof("katago stdout: Sending result back from reader: %v\n", currentText)
-		an.katagoOutput <- currentText
+		glog.V(3).Infof("katago stdout: %s\n", scanner.Bytes())
+		an.handleLine(scanner.Bytes())
 	}
+	err := fmt.Errorf("%w: katago is no longer running", ErrAnalyzer)
+	if scanErr := scanner.Err(); scanErr != nil {
+		err = fmt.Errorf("%w: reading katago output: %v", ErrAnalyzer, scanErr)
+	}
+	// Nothing more will arrive, so nobody may be left waiting.
+	an.failAll(err, true)
 	glog.V(2).Infof("katago stdout: returned")
-}
-
-func (an *Analyzer) stdInWriter(stdin io.WriteCloser) {
-	defer stdin.Close()
-	glog.V(2).Infof("katago stdin: started")
-	for {
-		select {
-		case <-an.stdinQuit:
-			// Make the go-routine shut-down
-			// This will also close stdin, which will shut down Katago.
-			glog.V(2).Infof("katago stdin: returning")
-			return
-		case writeValue := <-an.stdinWrite:
-			glog.V(2).Info("katago stdin: Got value to write to Katago!")
-			stdin.Write([]byte(writeValue))
-		}
-	}
 }

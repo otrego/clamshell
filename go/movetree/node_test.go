@@ -146,3 +146,21 @@ func TestTraverseMainBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestAddChildSetsParent(t *testing.T) {
+	root := NewNode()
+	a, b, c := NewNode(), NewNode(), NewNode()
+	root.AddChild(a)
+	root.AddChild(b)
+	a.AddChild(c)
+
+	if a.Parent != root || b.Parent != root || c.Parent != a {
+		t.Errorf("parents not set: a=%p b=%p c=%p", a.Parent, b.Parent, c.Parent)
+	}
+	if b.VarNum() != 1 || c.MoveNum() != 2 {
+		t.Errorf("b.VarNum() = %d, c.MoveNum() = %d", b.VarNum(), c.MoveNum())
+	}
+	if c.Root() != root || root.Root() != root {
+		t.Errorf("Root() did not find the root")
+	}
+}

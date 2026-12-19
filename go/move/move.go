@@ -1,3 +1,4 @@
+// Package move contains moves (a color and a point) and lists of them.
 package move
 
 import (
@@ -64,19 +65,23 @@ func FromSGFPoint(col color.Color, sgfPt string) (*Move, error) {
 	return &Move{color: col, point: pt}, nil
 }
 
-// ListFromSGFPoints a move list of the form "ab", "bc" to a moves of the form
-// {0,1}, {0,2}. Note that pass-moves are not allowed in move-lists.
+// ListFromSGFPoints converts SGF point-list values such as "ab", "bc" to moves
+// at {0,1}, {1,2}. A value may also be a compressed rectangle such as "aa:cc",
+// which expands to every point it covers. Note that pass-moves are not allowed
+// in move-lists.
 func ListFromSGFPoints(col color.Color, sgfPts []string) ([]*Move, error) {
 	var moves []*Move
 	for _, sgfPt := range sgfPts {
-		pt, err := point.NewFromSGF(sgfPt)
+		pts, err := point.NewListFromSGF(sgfPt)
 		if err != nil {
 			return nil, err
 		}
-		moves = append(moves, &Move{
-			color: col,
-			point: pt,
-		})
+		for _, pt := range pts {
+			moves = append(moves, &Move{
+				color: col,
+				point: pt,
+			})
+		}
 	}
 	return moves, nil
 }

@@ -49,10 +49,10 @@ const (
 //	0-1x2   Take the 0th variation, then repeat taking the 1st varation twice
 //
 // Paths say how to get from position n to position m.  Thus the numbers are
-// always variations, separated by '.' except in the case of A:B syntax, which
+// always variations, separated by '-' except in the case of AxB syntax, which
 // means repeat A for B times.
 //
-// A leading . is an optional. It can be useful to indicate the root node.
+// A leading - is optional. It can be useful to indicate the root node.
 //
 // Some examples:
 //
@@ -150,7 +150,7 @@ func ParsePath(path string) (Path, error) {
 				curState = repeatState
 			} else if curState == repeatState {
 				// Repeate => Repeat: Invalid
-				return nil, fmt.Errorf("path %q at index %d: repeat char ':' cannot be followed by another repeat ':': %w", path, idx, ErrParseTreepath)
+				return nil, fmt.Errorf("path %q at index %d: repeat char 'x' cannot be followed by another repeat 'x': %w", path, idx, ErrParseTreepath)
 			} else {
 				return nil, fmt.Errorf("path %q at index %d: unknown state %v: %w", path, idx, curState, ErrParseTreepath)
 			}
@@ -196,12 +196,11 @@ func (tp Path) ApplyToBoard(n *Node, b *board.Board) (*board.Board, move.List, e
 		return nil, nil
 	}
 
-	var traversed Path
 	var captures move.List
 	for i := 0; n != nil; i++ {
 		ml, err := applyStones(n, b)
 		if err != nil {
-			return nil, nil, fmt.Errorf("at traversed path %v: %v: %w", traversed, err, err)
+			return nil, nil, fmt.Errorf("at traversed path %v: %w", tp[:i], err)
 		}
 		captures = append(captures, ml...)
 		if i >= len(tp) {
@@ -225,7 +224,7 @@ func (tp Path) ApplyToBoard(n *Node, b *board.Board) (*board.Board, move.List, e
 //
 //	[]                  becomes "[]"
 //	[1]                 becomes "[1]"
-//	[1,2,0,2,2,2]       becomes "[1,2,0,2,2,2]"
+//	[1,2,0,2,2,2]       becomes "[1 2 0 2 2 2]"
 func (tp Path) String() string {
 	var strArr []string
 	for _, i := range tp {

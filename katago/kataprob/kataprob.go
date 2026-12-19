@@ -4,64 +4,107 @@
 package kataprob
 
 import (
-	"math"
-
 	"github.com/golang/glog"
+	"github.com/otrego/clamshell/go/color"
 	"github.com/otrego/clamshell/go/movetree"
 	"github.com/otrego/clamshell/katago"
 )
 
-// FindBlunders finds positions (paths) that result from big swings in points.
+// DefaultPointThreshold is the number of points a move must lose to be
+// called a blunder when no other threshold is given.
+const DefaultPointThreshold = 3.0
+
+// FindBlunderOptions contains options for blunder detection.
+type FindBlunderOptions struct {
+	// PointThreshold is the number of points a move must lose to count as a
+	// blunder. Zero or less means DefaultPointThreshold.
+	PointThreshold float64
+
+	// Color limits the search to one player's blunders. Empty means both.
+	Color color.Color
+}
+
+// FindBlunders finds the moves on the main line that lost at least
+// DefaultPointThreshold points, for either player.
+//
+// The score leads attached to the game must be from Black's point of view
+// (positive means Black is ahead), which is what katago reports when its
+// analysis config has reportAnalysisWinratesAs = BLACK.
+//
+// Each returned path has one entry per node from the root to the blundering
+// move, the root included. Read as an ordinary path from the root it
+// therefore ends one move after the blunder, which is the form
+// problems.Flatten expects.
 func FindBlunders(g *movetree.MoveTree) ([]movetree.Path, error) {
-	blunderAmt := 3.0
+	return FindBlundersWithOptions(g, nil)
+}
+
+// FindBlundersWithOptions is FindBlunders with a chosen threshold and,
+// optionally, for one player only.
+func FindBlundersWithOptions(g *movetree.MoveTree, opt *FindBlunderOptions) ([]movetree.Path, error) {
+	threshold := DefaultPointThreshold
+	only := color.Empty
+	if opt != nil {
+		if opt.PointThreshold > 0 {
+			threshold = opt.PointThreshold
+		}
+		only = opt.Color
+	}
 
 	var cur movetree.Path
 	var found []movetree.Path
-	if g.Root == nil {
+	if g == nil || g.Root == nil {
 		return found, nil
 	}
 
-	var prevLead float64
-
 	for n := g.Root; n != nil; n = n.Next(0) {
-		glog.V(3).Infof("VarNum %v\n", n.VarNum())
-		glog.V(3).Infof("MoveNum %v\n", n.MoveNum())
-
-		// We assume alternating moves. Lead is always presented as
-		pl := prevLead
 		cur = append(cur, n.VarNum())
-		glog.V(3).Infof("PrevLead %v\n", prevLead)
 
-		d := n.AnalysisData()
-		if d == nil {
-			glog.Infof("nil analysis data")
+		if n.Move == nil || n.Parent == nil {
+			continue // the root, or a node without a move
+		}
+		mover := n.Move.Color()
+		if mover != color.Black && mover != color.White {
+			continue
+		}
+		if only != color.Empty && mover != only {
 			continue
 		}
 
-		katad, ok := d.(*katago.AnalysisResult)
+		// A move is judged by the score before it (the analysis of the
+		// position it was played in) and after it. Without both there is
+		// nothing to compare; in particular the first analyzed position is
+		// never a blunder just because the game was already uneven.
+		before, ok := scoreLead(n.Parent)
 		if !ok {
-			glog.V(2).Infof("not analysisResult")
 			continue
 		}
-		if katad.RootInfo == nil {
-			// This
-			glog.Errorf("no RootInfo for at move %v", n.MoveNum())
+		after, ok := scoreLead(n)
+		if !ok {
 			continue
 		}
 
-		lead := katad.RootInfo.ScoreLead
-		nextLead := -1 * lead
-		glog.V(3).Infof("Next ScoreLead: %v:", nextLead)
-		delta := nextLead - pl
-		glog.V(3).Infof("Delta: %v:", delta)
+		// Leads are Black's, so Black loses points when the lead falls and
+		// White loses points when it rises.
+		loss := before - after
+		if mover == color.White {
+			loss = -loss
+		}
+		glog.V(3).Infof("move %d (%s): lead %v -> %v, loss %v", n.MoveNum(), mover, before, after, loss)
 
-		if delta >= math.Abs(blunderAmt) {
+		if loss >= threshold {
 			found = append(found, cur.Clone())
 		}
-
-		// prevLead is always with respect to current player
-		prevLead = nextLead
 	}
 
 	return found, nil
+}
+
+// scoreLead returns the score lead katago attached to a node, if any.
+func scoreLead(n *movetree.Node) (float64, bool) {
+	res, ok := n.AnalysisData().(*katago.AnalysisResult)
+	if !ok || res == nil || res.RootInfo == nil {
+		return 0, false
+	}
+	return res.RootInfo.ScoreLead, true
 }

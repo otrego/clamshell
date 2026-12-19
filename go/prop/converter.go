@@ -17,7 +17,7 @@ func ProcessPropertyData(n *movetree.Node, p string, propData []string) error {
 		return nil
 	}
 	conv := Converter(p)
-	if conv.Scope == RootScope && (n.MoveNum() != 0 || n.VarNum() != 0) {
+	if conv.Scope == RootScope && !isRoot(n) {
 		return fmt.Errorf("%w: for property %s: property is a root-node only property, but was found at {move:%d, variation: %d}",
 			ErrConvertingProp, p, n.MoveNum(), n.VarNum())
 	}
@@ -93,10 +93,28 @@ func ConvertNode(n *movetree.Node) (string, error) {
 	sort.Strings(keys)
 
 	for _, key := range keys {
+		values := n.SGFProperties[key]
+		if len(values) == 0 {
+			// A property must have at least one value to be valid SGF.
+			continue
+		}
 		sb.WriteString(key)
-		for _, value := range n.SGFProperties[key] {
-			sb.WriteString("[" + value + "]")
+		for _, value := range values {
+			sb.WriteString("[" + escapeValue(value) + "]")
 		}
 	}
 	return sb.String(), nil
+}
+
+// escapeValue prepares a property value for writing. The parser turns an
+// escaped closing bracket (a backslash followed by "]") into a plain one and leaves every other
+// character alone, so writing is the reverse: only closing brackets need
+// escaping.
+func escapeValue(v string) string {
+	return strings.ReplaceAll(v, "]", "\\]")
+}
+
+// isRoot reports whether n is the root node of its tree.
+func isRoot(n *movetree.Node) bool {
+	return n.MoveNum() == 0 && n.VarNum() == 0
 }
