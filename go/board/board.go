@@ -77,15 +77,28 @@ func (b *Board) PlaceStone(m *move.Move) (move.List, error) {
 	return captured, nil
 }
 
-// findCapturedGroups returns the groups captured by *Move m.
+// findCapturedGroups returns the opposing stones captured by *Move m.
+//
+// Only neighbors of the opposite color are examined. A neighboring group of
+// the mover's own color may have no liberties until the captured stones are
+// removed, and must not be treated as captured. A group that touches the
+// move on more than one side is returned once.
 func (b *Board) findCapturedGroups(m *move.Move) []*point.Point {
 	pt := m.Point()
+	opp := m.Color().Opposite()
 
 	points := b.getNeighbors(pt)
 	capturedStones := make([]*point.Point, 0)
+	seen := make(map[point.Point]bool)
 	for _, point := range points {
-		if b.inBounds(point) {
-			capturedStones = append(capturedStones, b.capturedStones(point)...)
+		if !b.inBounds(point) || b.colorAt(point) != opp || seen[*point] {
+			continue
+		}
+		for _, captured := range b.capturedStones(point) {
+			if !seen[*captured] {
+				seen[*captured] = true
+				capturedStones = append(capturedStones, captured)
+			}
 		}
 	}
 	return capturedStones

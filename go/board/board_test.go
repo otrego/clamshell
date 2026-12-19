@@ -524,3 +524,75 @@ func TestFullBoardState(t *testing.T) {
 		t.Errorf("got full stone state %v, but expected %v. diff=%v", fbstate, expState, cmp.Diff(fbstate, expState))
 	}
 }
+
+// boardFromRows sets up a position; rows use X for black and O for white.
+func boardFromRows(t *testing.T, rows ...string) *Board {
+	t.Helper()
+	b := New(len(rows))
+	var ml move.List
+	for y, r := range rows {
+		for x, ch := range r {
+			switch ch {
+			case 'X':
+				ml = append(ml, move.New(color.Black, point.New(x, y)))
+			case 'O':
+				ml = append(ml, move.New(color.White, point.New(x, y)))
+			}
+		}
+	}
+	if err := b.SetPlacements(ml); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A capturing move may join a friendly group that has no liberties until the
+// capture is made. That group must stay on the board.
+func TestPlaceStoneKeepsOwnGroupWhenCapturing(t *testing.T) {
+	b := boardFromRows(t,
+		"....",
+		"XXOO",
+		"XOXO",
+		"XO.X",
+	)
+	// White at (2,3) captures the black stones at (2,2) and (3,3). Before
+	// they come off, the white group (1,2), (1,3), (2,3) has no liberty.
+	captured, err := b.PlaceStone(move.New(color.White, point.New(2, 3)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 2 {
+		t.Errorf("captured %v, want the two black stones", captured)
+	}
+	for _, m := range captured {
+		if m.Color() != color.Black {
+			t.Errorf("captured %v, want only black stones", captured)
+		}
+	}
+	for _, p := range []*point.Point{point.New(1, 2), point.New(1, 3), point.New(2, 3)} {
+		if got := b.colorAt(p); got != color.White {
+			t.Errorf("point %v is %q, want white", p, got)
+		}
+	}
+	for _, p := range []*point.Point{point.New(2, 2), point.New(3, 3)} {
+		if got := b.colorAt(p); got != color.Empty {
+			t.Errorf("captured point %v is %q, want empty", p, got)
+		}
+	}
+}
+
+// A group touching the move on two sides is captured once, not twice.
+func TestPlaceStoneCapturedGroupReportedOnce(t *testing.T) {
+	b := boardFromRows(t,
+		"XXO",
+		"X.O",
+		"OO.",
+	)
+	captured, err := b.PlaceStone(move.New(color.White, point.New(1, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(captured) != 3 {
+		t.Errorf("captured %v, want 3 stones", captured)
+	}
+}
