@@ -213,7 +213,7 @@ func (p *Parser) Parse() (*movetree.MoveTree, error) {
 //
 // Transitions:
 //
-//     beginning => between
+//	beginning => between
 func handleBeginning(stateData *stateData, pbuf *propBuffer, g *movetree.MoveTree) error {
 	if unicode.IsSpace(stateData.curchar) {
 		return nil // We can safely ignore whitespace here.
@@ -237,11 +237,11 @@ func handleBeginning(stateData *stateData, pbuf *propBuffer, g *movetree.MoveTre
 //
 // Transitions:
 //
-//     between => propertyState        ex: AW
-//     between => propDataState        ex: AW[ab][
-//     between => between, add branch  ex: B[ab](
-//     between => between, pop branch  ex: B[ab](;W[ac])
-//     between => between, add node    ex: B[ab];
+//	between => propertyState        ex: AW
+//	between => propDataState        ex: AW[ab][
+//	between => between, add branch  ex: B[ab](
+//	between => between, pop branch  ex: B[ab](;W[ac])
+//	between => between, add node    ex: B[ab];
 func handleBetween(stateData *stateData, pbuf *propBuffer) error {
 	if unicode.IsSpace(stateData.curchar) {
 		// We can safely ignore whitespace here.
@@ -303,7 +303,7 @@ func handleBetween(stateData *stateData, pbuf *propBuffer) error {
 //
 // Transitions:
 //
-//     property => propData
+//	property => propData
 func handleProperty(stateData *stateData, pbuf *propBuffer) error {
 	if unicode.IsUpper(stateData.curchar) {
 		// AW[aw][bw]
@@ -326,8 +326,8 @@ func handleProperty(stateData *stateData, pbuf *propBuffer) error {
 //
 // Transitions:
 //
-//     propData => propData
-//     propData => between
+//	propData => propData
+//	propData => between
 func handlePropData(stateData *stateData, pbuf *propBuffer) error {
 	if stateData.curchar == rbrace && stateData.holdChar == backslash {
 		// C[foo 1[k\] bar]

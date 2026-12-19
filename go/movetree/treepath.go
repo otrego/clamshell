@@ -20,14 +20,14 @@ var ErrApplyTreepath = errors.New("error applying treepath")
 // moves. And has two forms a list version and a string version. First, the
 // list-version:
 //
-//    [0,1,0]
+//	[0,1,0]
 //
 // Means we will first take the 0th variation, then we will take the 1ist
 // variation, and lastly we will take the 0th variation again. For
 // convenience, the treepath can also be specified by a string, which is where
 // the fun begins. At its simpliest,
 //
-//    [0,0,0] becomes 0.0.0
+//	[0,0,0] becomes 0.0.0
 type Path []int
 
 type parseState int
@@ -46,7 +46,7 @@ const (
 // There are a couple different string short-hands that make using treepaths
 // a little easier
 //
-//    0-1x2   Take the 0th variation, then repeat taking the 1st varation twice
+//	0-1x2   Take the 0th variation, then repeat taking the 1st varation twice
 //
 // Paths say how to get from position n to position m.  Thus the numbers are
 // always variations, separated by '.' except in the case of A:B syntax, which
@@ -56,16 +56,16 @@ const (
 //
 // Some examples:
 //
-//    -             becomes []
-//    0             becomes [0]
-//    -0            becomes [0]
-//    1             becomes [1]
-//    53            becomes [53] (the 53rd variation)
-//    2-3           becomes [2,3]
-//    0-0-0-0       becomes [0,0,0,0]
-//    0x4           becomes [0,0,0,0]
-//    1x4           becomes [1,1,1,1]
-//    1-2x1-0-2x3   becomes [1,2,0,2,2,2]
+//   - becomes []
+//     0             becomes [0]
+//     -0            becomes [0]
+//     1             becomes [1]
+//     53            becomes [53] (the 53rd variation)
+//     2-3           becomes [2,3]
+//     0-0-0-0       becomes [0,0,0,0]
+//     0x4           becomes [0,0,0,0]
+//     1x4           becomes [1,1,1,1]
+//     1-2x1-0-2x3   becomes [1,2,0,2,2,2]
 func ParsePath(path string) (Path, error) {
 	out := Path{}
 	curState := variationState
@@ -222,9 +222,10 @@ func (tp Path) ApplyToBoard(n *Node, b *board.Board) (*board.Board, move.List, e
 
 // String returns the treepath as a string.
 // examples:
-//      []                  becomes "[]"
-//      [1]                 becomes "[1]"
-//      [1,2,0,2,2,2]       becomes "[1,2,0,2,2,2]"
+//
+//	[]                  becomes "[]"
+//	[1]                 becomes "[1]"
+//	[1,2,0,2,2,2]       becomes "[1,2,0,2,2,2]"
 func (tp Path) String() string {
 	var strArr []string
 	for _, i := range tp {
@@ -236,19 +237,18 @@ func (tp Path) String() string {
 // Clone makes a copy of the treepath.
 func (tp Path) Clone() Path {
 	newPath := make(Path, len(tp))
-	for i := range tp {
-		newPath[i] = tp[i]
-	}
+	copy(newPath, tp)
 	return newPath
 }
 
 // CompactString returns the treepath as a CompactString (short-hand).
 // examples:
-//      []                  becomes "-"
-//      [1]                 becomes "-1"
-//      [0,0,0,0]           becomes "-0x4"
-//      [1,1,1,1]           becomes "-1x4"
-//      [1,2,0,0,2,2,2]     becomes "-1-2-0x2-2x3"
+//
+//	[]                  becomes "-"
+//	[1]                 becomes "-1"
+//	[0,0,0,0]           becomes "-0x4"
+//	[1,1,1,1]           becomes "-1x4"
+//	[1,2,0,0,2,2,2]     becomes "-1-2-0x2-2x3"
 func (tp Path) CompactString() string {
 	var (
 		count, prev int = 1, -1

@@ -15,23 +15,15 @@
 .DS_Store
 .idea
 
-# Ignore temporary katalyze output
+# Ignore temporary katalyze output and the built binary
 
 katalyze/output
+/katalyze/katalyze
 
 # Dependency directories (remove the comment below to include it)
 # vendor/
 
 tmp
-
-# Ignore server binary
-/server/server
-
-
-# Terraform
-.terraform
-*.plan
-tf/*.state
 
 # katago analysis/gtp logs
 analysis.log

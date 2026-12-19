@@ -12,10 +12,6 @@ import (
 	"github.com/otrego/clamshell/go/point"
 )
 
-type propGetter func(*movetree.Node) interface{}
-
-type setprops func(*movetree.Node) *movetree.Node
-
 type fromSGFTestCase struct {
 	desc        string
 	prop        string

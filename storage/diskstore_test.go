@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"io/ioutil"
 	"math/rand"
 	"os"
 	"path"
@@ -14,7 +13,7 @@ import (
 
 func TestDiskGetNoFileErrors(t *testing.T) {
 	ctx := context.Background()
-	dir, err := ioutil.TempDir("", "prefix")
+	dir, err := os.MkdirTemp("", "prefix")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +31,7 @@ func TestDiskGetNoFileErrors(t *testing.T) {
 
 func TestDiskStorePutAndGet(t *testing.T) {
 	ctx := context.Background()
-	dir, err := ioutil.TempDir("", "prefix")
+	dir, err := os.MkdirTemp("", "prefix")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +43,9 @@ func TestDiskStorePutAndGet(t *testing.T) {
 	}
 
 	contents := "{\"some\": \"value\"}"
-	ds.Put(nil, Games, "testfile.json", contents)
+	if err := ds.Put(ctx, Games, "testfile.json", contents); err != nil {
+		t.Fatal(err)
+	}
 
 	result, err := ds.Get(ctx, Games, "testfile.json")
 	if err != nil {

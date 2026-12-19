@@ -95,6 +95,9 @@ SQ[ra][rb][rc]
 				t.Fatal(err)
 			}
 			got, err := sgf.Parse(serialized)
+			if err != nil {
+				t.Fatalf("re-parsing serialized sgf %q: %v", serialized, err)
+			}
 
 			//check if both movetrees are identical
 			var sbWant strings.Builder

@@ -2,7 +2,7 @@ package katago
 
 import (
 	"encoding/json"
-	"io/ioutil"
+	"os"
 	"strings"
 	"testing"
 
@@ -12,7 +12,7 @@ import (
 )
 
 func TestParseResult_Short(t *testing.T) {
-	content, err := ioutil.ReadFile("./testdata/short-analysis.json")
+	content, err := os.ReadFile("./testdata/short-analysis.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestParseResult_Short(t *testing.T) {
 }
 
 func TestParseResult_Long(t *testing.T) {
-	content, err := ioutil.ReadFile("./testdata/long-analysis.json")
+	content, err := os.ReadFile("./testdata/long-analysis.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestParseResult_Long(t *testing.T) {
 }
 
 func TestDemarshalMoveInfo_Single(t *testing.T) {
-	content, err := ioutil.ReadFile("./testdata/moveinfo_single.json")
+	content, err := os.ReadFile("./testdata/moveinfo_single.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestDemarshalMoveInfo_Single(t *testing.T) {
 	}
 }
 func Test_Demarshal_MoveInfo_Single(t *testing.T) {
-	content, err := ioutil.ReadFile("./testdata/moveinfo_single.json")
+	content, err := os.ReadFile("./testdata/moveinfo_single.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func Test_Demarshal_MoveInfo_Single(t *testing.T) {
 }
 
 func Test_Demarshal_MoveInfo_Slice(t *testing.T) {
-	content, err := ioutil.ReadFile("./testdata/moveinfo_multi.json")
+	content, err := os.ReadFile("./testdata/moveinfo_multi.json")
 	if err != nil {
 		t.Fatal(err)
 	}
