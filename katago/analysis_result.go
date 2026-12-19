@@ -1,6 +1,7 @@
 package katago
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,7 +44,7 @@ type AnalysisList []*AnalysisResult
 //	{"id": "abcd", "turnNumber": 1, "moveInfos": [...]}
 //	{"id": "abcd", "turnNumber"" 2, "moveInfos": [...]}
 func ParseAnalysisList(content []byte) (AnalysisList, error) {
-	dec := json.NewDecoder(strings.NewReader(string(content)))
+	dec := json.NewDecoder(bytes.NewReader(content))
 	var out AnalysisList
 	for {
 		res := &AnalysisResult{}
@@ -81,8 +82,9 @@ func (al AnalysisList) Sort() {
 // AddToGame attaches an analysis list to an existing movetree, based on turn
 // number.
 func (al AnalysisList) AddToGame(g *movetree.MoveTree) error {
-	// make a shallow copy so we can sort without modifying recevier.
-	alc := al[:]
+	// make a shallow copy so we can sort without modifying receiver.
+	alc := make(AnalysisList, len(al))
+	copy(alc, al)
 	alc.Sort()
 
 	if len(alc) == 0 {
