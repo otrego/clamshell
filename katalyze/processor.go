@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
 	"strings"
 
 	"github.com/golang/glog"
@@ -30,7 +30,7 @@ type problem struct {
 }
 
 func (p *problem) name() string {
-	return strings.TrimSuffix(p.originalFile, path.Ext(p.originalFile)) +
+	return strings.TrimSuffix(p.originalFile, filepath.Ext(p.originalFile)) +
 		p.path.CompactString() + ".sgf"
 }
 
@@ -46,7 +46,7 @@ func (p *problemProcessor) genProblems(sgfFiles []string) error {
 		for _, pr := range probs {
 			name := pr.name()
 			if err = p.fs.Put(ctx, storage.Problems, name, pr.contents); err != nil {
-				return fmt.Errorf("error putting problem %v with contents %v: %v", name, pr.contents, err)
+				return fmt.Errorf("error putting problem %v: %v", name, err)
 			}
 		}
 	}
@@ -102,7 +102,7 @@ func (p *problemProcessor) processGame(fi string) ([]*problem, error) {
 			return nil, fmt.Errorf("error serializing game %v at position %v: %v", fi, pos.CompactString(), err)
 		}
 		probs = append(probs, &problem{
-			originalFile: path.Base(fi),
+			originalFile: filepath.Base(fi),
 			path:         pos,
 			mt:           mt,
 			contents:     s,
