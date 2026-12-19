@@ -1,11 +1,14 @@
 package problems_test
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 
+	"github.com/otrego/clamshell/go/board"
+	"github.com/otrego/clamshell/go/color"
 	"github.com/otrego/clamshell/go/movetree"
 	"github.com/otrego/clamshell/go/problems"
-	"github.com/otrego/clamshell/go/prop"
 	"github.com/otrego/clamshell/go/sgf"
 )
 
@@ -78,19 +81,92 @@ func TestFlatten(t *testing.T) {
 				t.Errorf("wanted %s but got %s", bWant.String(), bGot.String())
 			}
 
-			// Test that the properties are identical
-			propsWant, err := prop.ConvertNode(g.Root)
-			if err != nil {
-				t.Fatal(err)
+			// Test that the root properties are carried over.
+			if !reflect.DeepEqual(g.Root.SGFProperties, gFlat.Root.SGFProperties) {
+				t.Errorf("wanted properties %v\n but got %v", g.Root.SGFProperties, gFlat.Root.SGFProperties)
 			}
-			propsGot, err := prop.ConvertNode(gFlat.Root)
-			if err != nil {
-				t.Fatal(err)
+			if gFlat.Root.GameInfo.Komi == nil || *gFlat.Root.GameInfo.Komi != 6.5 {
+				t.Errorf("komi was not carried over: %v", gFlat.Root.GameInfo.Komi)
 			}
-
-			if bWant.String() != bGot.String() {
-				t.Errorf("wanted %s \n but got %s", propsWant, propsGot)
+			// 138 moves were played, so Black is next.
+			if got := gFlat.Root.GameInfo.Player; got != color.Black {
+				t.Errorf("player to move = %q, expected B", got)
+			}
+			if _, err := sgf.Serialize(gFlat); err != nil {
+				t.Errorf("flattened problem does not serialize: %v", err)
 			}
 		})
+	}
+}
+
+func TestPopulateBoard(t *testing.T) {
+	testCases := []struct {
+		desc      string
+		sgf       string
+		tp        movetree.Path
+		expStones int
+		expErr    error
+	}{
+		{
+			desc:      "passes are skipped, not fatal",
+			sgf:       "(;GM[1]SZ[9];B[cc];W[];B[dd];W[ee];B[ff])",
+			tp:        movetree.Path{0, 0, 0, 0, 0},
+			expStones: 2,
+		},
+		{
+			desc:      "handicap stones that touch are placed, not played",
+			sgf:       "(;GM[1]SZ[9]AB[aa][ab][ba]AW[bb];W[cc];B[dd];W[ee])",
+			tp:        movetree.Path{0, 0, 0},
+			expStones: 5,
+		},
+		{
+			desc:      "placements later in the game are applied",
+			sgf:       "(;GM[1]SZ[9];B[cc];AB[gg][hh];W[dd];B[ee];W[ff])",
+			tp:        movetree.Path{0, 0, 0, 0, 0},
+			expStones: 4,
+		},
+		{
+			desc:      "board size defaults to 19",
+			sgf:       "(;GM[1];B[ss];W[aa];B[bb])",
+			tp:        movetree.Path{0, 0, 0},
+			expStones: 1,
+		},
+		{
+			desc:   "an illegal move is reported",
+			sgf:    "(;GM[1]SZ[9];B[cc];W[cc];B[dd];W[ee])",
+			tp:     movetree.Path{0, 0, 0, 0},
+			expErr: board.ErrIllegalMove,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			g, err := sgf.Parse(tc.sgf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := problems.PopulateBoard(tc.tp, g)
+			if !errors.Is(err, tc.expErr) {
+				t.Fatalf("got err %v, expected %v", err, tc.expErr)
+			}
+			if err != nil {
+				return
+			}
+			if got := len(b.StoneState()); got != tc.expStones {
+				t.Errorf("got %d stones, expected %d:\n%s", got, tc.expStones, b)
+			}
+		})
+	}
+}
+
+func TestPopulateBoardBadPath(t *testing.T) {
+	g, err := sgf.Parse("(;GM[1]SZ[9];B[cc])")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := problems.PopulateBoard(movetree.Path{0, 0, 0, 0, 0}, g); err == nil {
+		t.Error("path past the end of the game: expected an error")
+	}
+	if _, err := problems.PopulateBoard(nil, &movetree.MoveTree{}); err == nil {
+		t.Error("tree with no root: expected an error")
 	}
 }
