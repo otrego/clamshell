@@ -63,46 +63,61 @@ const (
 )
 
 // CropBoxFromPreset creates a cropping box from the original board size
-// (typically 9, 13, 19). Note that the integer points in the crop box are 0
-// indexed, but originalSize is 1-indexed.  In other words, we would typically
-// expect the max ints to range from 9 to 19.
+// (typically 9, 13, 19).
 //
-// Following the SGF covention, we consider the topleft to be 0,0
+// Following the SGF convention, the top left is 0,0. X counts columns and Y
+// counts rows. The bottom-right point of the box is exclusive, so Width and
+// Height are the number of columns and rows shown and the whole board is
+// (0,0) to (boardSize,boardSize).
+//
+// A half shows one line past the middle of the board, and a corner is one
+// line wider than it is tall. Opposite presets mirror each other: on a 19x19
+// board Left is columns 0-10 and Right is columns 8-18.
 func CropBoxFromPreset(p CroppingPreset, boardSize int) (*CropBox, error) {
+	if boardSize < 1 {
+		return nil, fmt.Errorf("error while creating cropbox: board size was %d, but must be at least 1", boardSize)
+	}
 	bs := boardSize
+	clamp := func(v int) int {
+		return max(0, min(v, bs))
+	}
 
-	halfInts := bs / 2
-	var minInts int
+	// near is where a left or top half ends; far is where the mirrored right
+	// or bottom half begins. The wide variants are for the long side of a
+	// corner.
+	near := clamp(bs/2 + 2)
+	nearWide := clamp(bs/2 + 3)
+	far := bs - near
+	farWide := bs - nearWide
 
-	top := minInts
-	left := minInts
-	bot := bs
-	right := bs
+	top, left, bot, right := 0, 0, bs, bs
 
 	switch p {
 	case All: // nothing to change
 	case Left:
-		right = halfInts + 1
+		right = near
 	case Right:
-		left = halfInts - 1
+		left = far
 	case Top:
-		bot = halfInts + 1
+		bot = near
 	case Bottom:
-		top = halfInts - 1
+		top = far
 	case TopLeft:
-		bot = halfInts + 1
-		right = halfInts + 2
+		bot = near
+		right = nearWide
 	case TopRight:
-		bot = halfInts + 1
-		left = halfInts - 2
+		bot = near
+		left = farWide
 	case BottomLeft:
-		top = halfInts - 1
-		right = halfInts + 2
+		top = far
+		right = nearWide
 	case BottomRight:
-		top = halfInts - 1
-		left = halfInts - 2
+		top = far
+		left = farWide
+	default:
+		return nil, fmt.Errorf("error while creating cropbox: unknown cropping preset %d", p)
 	}
-	bb, err := New(point.New(top, left), point.New(bot, right))
+	bb, err := New(point.New(left, top), point.New(right, bot))
 	if err != nil {
 		return nil, fmt.Errorf("error while creating cropbox: %v", err)
 	}
