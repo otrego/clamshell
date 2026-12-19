@@ -41,3 +41,19 @@ func TestMoveList_Sort(t *testing.T) {
 			cmp.Diff(mv.String(), exp.String()))
 	}
 }
+
+func TestMoveList_SortWithPasses(t *testing.T) {
+	ml := List{
+		NewPass(color.White),
+		New(color.White, point.New(1, 1)),
+		NewPass(color.Black),
+		New(color.Black, point.New(2, 0)),
+		New(color.Black, point.New(1, 5)),
+	}
+	ml.Sort()
+	got := ml.String()
+	exp := "{{B, {1,5}}, {B, {2,0}}, {B, <nil>}, {W, {1,1}}, {W, <nil>}}"
+	if got != exp {
+		t.Errorf("got %s, expected %s", got, exp)
+	}
+}

@@ -100,3 +100,12 @@ func TestFromSGFProp(t *testing.T) {
 		})
 	}
 }
+
+func TestOrdinal(t *testing.T) {
+	order := []Color{Black, White, Empty, Color("unknown")}
+	for i := 1; i < len(order); i++ {
+		if order[i-1].Ordinal() >= order[i].Ordinal() {
+			t.Errorf("%q should sort before %q", order[i-1], order[i])
+		}
+	}
+}

@@ -5,7 +5,14 @@ import (
 	"fmt"
 )
 
-var SGFConversionErr = errors.New("error converting point from sgf pointF")
+// ErrSGFConversion is returned when a point cannot be converted to or from
+// its two-letter SGF form.
+var ErrSGFConversion = errors.New("error converting sgf point")
+
+// SGFConversionErr is the old name for ErrSGFConversion.
+//
+// Deprecated: use ErrSGFConversion.
+var SGFConversionErr = ErrSGFConversion
 
 // pointToSgfMap is a translation reference between int Point
 // and string SGF-Point (rune) values
@@ -30,26 +37,61 @@ var sgfToPointMap = func(m map[int]rune) map[rune]int {
 	return out
 }(pointToSgfMap)
 
-// NewFromSGF converts an SGF point (two letter string) to a Point.
+// NewFromSGF converts an SGF point (two letter string) to a Point. The letters
+// a-z stand for 0-25 and A-Z for 26-51.
 func NewFromSGF(sgfPt string) (*Point, error) {
-	if sgfPt == "" || len(sgfPt) != 2 {
-		return nil, fmt.Errorf("%w sgf point must be non-empty and two letter char, but was %s", SGFConversionErr, sgfPt)
+	if len(sgfPt) != 2 {
+		return nil, fmt.Errorf("%w: sgf point must be two letters, but was %q", ErrSGFConversion, sgfPt)
 	}
 	intX, ok := sgfToPointMap[rune(sgfPt[0])]
 	if !ok {
-		return nil, fmt.Errorf("%w could not convert coordinate for x-value of sgf point %s; only a-zA-Z (minus i/I) are allowed", SGFConversionErr, sgfPt)
+		return nil, fmt.Errorf("%w: bad x-value in sgf point %q; only a-z and A-Z are allowed", ErrSGFConversion, sgfPt)
 	}
 	intY, ok := sgfToPointMap[rune(sgfPt[1])]
 	if !ok {
-		return nil, fmt.Errorf("%w could not convert coordinate for y-value of sgf point %s; only a-zA-Z (minus i/I) are allowed", SGFConversionErr, sgfPt)
+		return nil, fmt.Errorf("%w: bad y-value in sgf point %q; only a-z and A-Z are allowed", ErrSGFConversion, sgfPt)
 	}
 	return New(intX, intY), nil
 }
 
+// NewListFromSGF converts an SGF point-list value to points. The value is
+// either a single point ("ab") or a compressed rectangle ("aa:cc"), which
+// stands for every point from the top-left corner to the bottom-right one.
+func NewListFromSGF(sgfPts string) ([]*Point, error) {
+	if len(sgfPts) != 5 || sgfPts[2] != ':' {
+		pt, err := NewFromSGF(sgfPts)
+		if err != nil {
+			return nil, err
+		}
+		return []*Point{pt}, nil
+	}
+	tl, err := NewFromSGF(sgfPts[:2])
+	if err != nil {
+		return nil, err
+	}
+	br, err := NewFromSGF(sgfPts[3:])
+	if err != nil {
+		return nil, err
+	}
+	if tl.X() > br.X() || tl.Y() > br.Y() {
+		return nil, fmt.Errorf("%w: rectangle %q must run from top-left to bottom-right", ErrSGFConversion, sgfPts)
+	}
+	var out []*Point
+	for y := tl.Y(); y <= br.Y(); y++ {
+		for x := tl.X(); x <= br.X(); x++ {
+			out = append(out, New(x, y))
+		}
+	}
+	return out, nil
+}
+
 // toSGF converts a point to an SGF coordinate.
 func toSGF(pt *Point) (string, error) {
+	if pt == nil {
+		return "", fmt.Errorf("%w: nil point", ErrSGFConversion)
+	}
 	if pt.X() < 0 || pt.X() > 51 || pt.Y() < 0 || pt.Y() > 51 {
-		return "", fmt.Errorf("%w error converting point to SGF-point; points must be between 0 and 51 inclusive. found %v", SGFConversionErr, pt.String())
+		return "", fmt.Errorf("%w: points must be between 0 and 51 inclusive, found %v", ErrSGFConversion, pt.String())
 	}
 	return string(pointToSgfMap[pt.X()]) + string(pointToSgfMap[pt.Y()]), nil
 }
