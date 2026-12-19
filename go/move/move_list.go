@@ -16,15 +16,20 @@ type List []*Move
 //     generally allow empty moves.
 //   - X values are compared next
 //   - Y values are compared last
+//   - Passes, which have no point, come after the other moves of their color.
 func (m List) Sort() {
-	sort.Slice(m, func(i, j int) bool {
+	sort.SliceStable(m, func(i, j int) bool {
 		if m[i].Color() != m[j].Color() {
 			return m[i].Color().Ordinal() < m[j].Color().Ordinal()
 		}
-		if m[i].Point().X() != m[j].Point().X() {
-			return m[i].Point().X() < m[j].Point().X()
+		pi, pj := m[i].Point(), m[j].Point()
+		if pi == nil || pj == nil {
+			return pi != nil && pj == nil
 		}
-		return m[i].Point().Y() < m[j].Point().Y()
+		if pi.X() != pj.X() {
+			return pi.X() < pj.X()
+		}
+		return pi.Y() < pj.Y()
 	})
 }
 

@@ -2,6 +2,7 @@ package move
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/otrego/clamshell/go/color"
@@ -44,31 +45,31 @@ func TestFromSGFPoint(t *testing.T) {
 			desc:   "Invalid Characters",
 			sgfPt:  "!=",
 			col:    color.Black,
-			expErr: point.SGFConversionErr,
+			expErr: point.ErrSGFConversion,
 		},
 		{
 			desc:   "Invalid X",
 			sgfPt:  "!b",
 			col:    color.Black,
-			expErr: point.SGFConversionErr,
+			expErr: point.ErrSGFConversion,
 		},
 		{
 			desc:   "Invalid Y",
 			sgfPt:  "a=",
 			col:    color.Black,
-			expErr: point.SGFConversionErr,
+			expErr: point.ErrSGFConversion,
 		},
 		{
 			desc:   "Extra Characters",
 			sgfPt:  "abc",
 			col:    color.Black,
-			expErr: point.SGFConversionErr,
+			expErr: point.ErrSGFConversion,
 		},
 		{
 			desc:   "One Character",
 			sgfPt:  "a",
 			col:    color.Black,
-			expErr: point.SGFConversionErr,
+			expErr: point.ErrSGFConversion,
 		},
 	}
 	for _, tc := range testCases {
@@ -126,37 +127,37 @@ func TestListFromSGFPoints(t *testing.T) {
 			desc:      "Contains Pass",
 			sgfPtList: []string{"ab", "", "ef"},
 			col:       color.Black,
-			expErr:    point.SGFConversionErr,
+			expErr:    point.ErrSGFConversion,
 		},
 		{
 			desc:      "Invalid Characters",
 			sgfPtList: []string{"ab", "cd", "%$"},
 			col:       color.Black,
-			expErr:    point.SGFConversionErr,
+			expErr:    point.ErrSGFConversion,
 		},
 		{
 			desc:      "Invalid X",
 			sgfPtList: []string{"ab", "cd", "(z"},
 			col:       color.Black,
-			expErr:    point.SGFConversionErr,
+			expErr:    point.ErrSGFConversion,
 		},
 		{
 			desc:      "Invalid Y",
 			sgfPtList: []string{"ab", "cd", "g#"},
 			col:       color.Black,
-			expErr:    point.SGFConversionErr,
+			expErr:    point.ErrSGFConversion,
 		},
 		{
 			desc:      "Extra Characters",
 			sgfPtList: []string{"abwegasd", "cd", "hf"},
 			col:       color.Black,
-			expErr:    point.SGFConversionErr,
+			expErr:    point.ErrSGFConversion,
 		},
 		{
 			desc:      "One Character",
 			sgfPtList: []string{"a", "cd", "hf"},
 			col:       color.Black,
-			expErr:    point.SGFConversionErr,
+			expErr:    point.ErrSGFConversion,
 		},
 	}
 	for _, tc := range testCases {
@@ -176,5 +177,20 @@ func TestListFromSGFPoints(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestListFromSGFPointsCompressed(t *testing.T) {
+	got, err := ListFromSGFPoints(color.Black, []string{"aa:ba", "dd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp := []*Move{
+		New(color.Black, point.New(0, 0)),
+		New(color.Black, point.New(1, 0)),
+		New(color.Black, point.New(3, 3)),
+	}
+	if !reflect.DeepEqual(got, exp) {
+		t.Errorf("got %v, expected %v", got, exp)
 	}
 }
