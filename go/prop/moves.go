@@ -29,6 +29,11 @@ var movesConv = &SGFConverter{
 		if len(data) == 0 {
 			data = []string{""}
 		}
+		if data[0] == "tt" && boardSize(n) <= 19 {
+			// Older SGF versions write a pass as "tt" on boards up to 19x19,
+			// where that point is off the board.
+			data[0] = ""
+		}
 		move, err := move.FromSGFPoint(col, data[0])
 		if err != nil {
 			return err
@@ -46,6 +51,8 @@ var movesConv = &SGFConverter{
 			col = "B"
 		} else if mv.Color() == color.White {
 			col = "W"
+		} else {
+			return "", fmt.Errorf("move %v has no player color: %w", mv, ErrMove)
 		}
 		if mv.IsPass() {
 			// Return non-nil slice to indicate it should be stored.
@@ -57,4 +64,14 @@ var movesConv = &SGFConverter{
 		}
 		return col + "[" + sgfPt + "]", nil
 	},
+}
+
+// boardSize finds the board size for the tree that n belongs to, treating an
+// unspecified size as 19.
+func boardSize(n *movetree.Node) int {
+	root := n.Root()
+	if root.GameInfo == nil || root.GameInfo.Size == 0 {
+		return 19
+	}
+	return root.GameInfo.Size
 }

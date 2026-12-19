@@ -31,6 +31,9 @@ var placementsConv = &SGFConverter{
 		var black []string
 		var white []string
 		for _, mv := range n.Placements {
+			if mv == nil {
+				continue
+			}
 			sgfPt, err := mv.Point().ToSGF()
 			if err != nil {
 				return "", err

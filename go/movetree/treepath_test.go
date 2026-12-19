@@ -3,6 +3,7 @@ package movetree_test
 import (
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -357,5 +358,34 @@ func TestApplyToBoard(t *testing.T) {
 				t.Errorf("After apply, got captures %v, but expected %v. Diff=%v", capt, tc.expCaptures, cmp.Diff(capt.String(), tc.expCaptures.String()))
 			}
 		})
+	}
+}
+
+func TestApplyToBoardWithPass(t *testing.T) {
+	g, err := sgf.Parse("(;GM[1]SZ[9];B[cc];W[];B[dd])")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := movetree.Path{0, 0, 0}.ApplyToBoard(g.Root, board.New(9))
+	if err != nil {
+		t.Fatalf("a pass in the path should be applied without error: %v", err)
+	}
+	if got := len(b.StoneState()); got != 2 {
+		t.Errorf("got %d stones on the board, expected 2", got)
+	}
+}
+
+func TestApplyToBoardErrorNamesPath(t *testing.T) {
+	// The third move plays on an occupied point.
+	g, err := sgf.Parse("(;GM[1]SZ[9];B[cc];W[dd];B[cc])")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = movetree.Path{0, 0, 0}.ApplyToBoard(g.Root, board.New(9))
+	if !errors.Is(err, board.ErrIllegalMove) {
+		t.Fatalf("got err %v, expected ErrIllegalMove", err)
+	}
+	if !strings.Contains(err.Error(), "[0 0 0]") {
+		t.Errorf("error should name the path that was reached: %v", err)
 	}
 }
