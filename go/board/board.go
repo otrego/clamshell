@@ -234,9 +234,7 @@ func (b *Board) Clone() *Board {
 	}
 	for i, row := range b.board {
 		newRow := make([]color.Color, len(row))
-		for j, col := range row {
-			newRow[j] = col
-		}
+		copy(newRow, row)
 		newb.board[i] = newRow
 	}
 	return newb
@@ -261,9 +259,7 @@ func (b *Board) FullBoardState() [][]color.Color {
 	out := make([][]color.Color, len(b.board))
 	for i, row := range b.board {
 		out[i] = make([]color.Color, len(row))
-		for j, col := range row {
-			out[i][j] = col
-		}
+		copy(out[i], row)
 	}
 	return out
 }
@@ -271,15 +267,15 @@ func (b *Board) FullBoardState() [][]color.Color {
 // String returns a string representation of this board.
 // For example:
 //
-//    b.Board {{B, W, B,  },
-//             {W,  , B, B},
-//             { ,  , W,  },
-//             {B,  , W,  }}
+//	b.Board {{B, W, B,  },
+//	         {W,  , B, B},
+//	         { ,  , W,  },
+//	         {B,  , W,  }}
 //
-//    Becomes  [B W B .]
-//             [W . B B]
-//             [. . W .]
-//             [B . W .]
+//	Becomes  [B W B .]
+//	         [W . B B]
+//	         [. . W .]
+//	         [B . W .]
 func (b *Board) String() string {
 	var sb strings.Builder
 	for i := 0; i < len(b.board); i++ {

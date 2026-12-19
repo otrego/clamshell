@@ -12,10 +12,10 @@ type List []*Move
 // collection of moves.
 //
 // The rules:
-// - Black moves are sorted before White and then Empty (although we don't
-//   generally allow empty moves.
-// - X values are compared next
-// - Y values are compared last
+//   - Black moves are sorted before White and then Empty (although we don't
+//     generally allow empty moves.
+//   - X values are compared next
+//   - Y values are compared last
 func (m List) Sort() {
 	sort.Slice(m, func(i, j int) bool {
 		if m[i].Color() != m[j].Color() {

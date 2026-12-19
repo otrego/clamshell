@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/ioutil"
+	"os"
 	"path"
 	"strings"
 
@@ -57,7 +57,7 @@ func (p *problemProcessor) genProblems(sgfFiles []string) error {
 func (p *problemProcessor) processGame(fi string) ([]*problem, error) {
 	glog.Infof("Processing file %q", fi)
 
-	content, err := ioutil.ReadFile(fi)
+	content, err := os.ReadFile(fi)
 	if err != nil {
 		return nil, err
 	}

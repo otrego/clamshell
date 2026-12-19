@@ -40,8 +40,8 @@ type AnalysisList []*AnalysisResult
 //
 // Example:
 //
-//     {"id": "abcd", "turnNumber": 1, "moveInfos": [...]}
-//     {"id": "abcd", "turnNumber"" 2, "moveInfos": [...]}
+//	{"id": "abcd", "turnNumber": 1, "moveInfos": [...]}
+//	{"id": "abcd", "turnNumber"" 2, "moveInfos": [...]}
 func ParseAnalysisList(content []byte) (AnalysisList, error) {
 	dec := json.NewDecoder(strings.NewReader(string(content)))
 	var out AnalysisList

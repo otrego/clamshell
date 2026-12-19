@@ -193,7 +193,7 @@ func TestRemoveCapturedStones(t *testing.T) {
 			capturedStones := tc.b.findCapturedGroups(tc.m)
 			tc.b.removeCapturedStones(capturedStones)
 			got := tc.b.String()
-			if fmt.Sprintf("%s", got) != fmt.Sprintf("%s", tc.exp) {
+			if got != tc.exp {
 				t.Errorf("got %v, but expected %v", got, tc.exp)
 			}
 		})

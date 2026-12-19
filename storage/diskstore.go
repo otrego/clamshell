@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path"
 )
@@ -60,7 +59,7 @@ func (ds *DiskStore) Get(ctx context.Context, t StoredDataType, filename string)
 	if err != nil {
 		return "", err
 	}
-	bytes, err := ioutil.ReadFile(path)
+	bytes, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
@@ -69,7 +68,7 @@ func (ds *DiskStore) Get(ctx context.Context, t StoredDataType, filename string)
 
 // List is method to list available files
 func (ds *DiskStore) List(ctx context.Context, t StoredDataType) ([]string, error) {
-	files, err := ioutil.ReadDir(ds.rootDir)
+	files, err := os.ReadDir(ds.rootDir)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +84,7 @@ func (ds *DiskStore) List(ctx context.Context, t StoredDataType) ([]string, erro
 // Put is method to Put a file to disk
 func (ds *DiskStore) Put(ctx context.Context, t StoredDataType, filename string, contents string) error {
 	p := ds.path(t, filename)
-	return ioutil.WriteFile(p, []byte(contents), DefaultFilePerms)
+	return os.WriteFile(p, []byte(contents), DefaultFilePerms)
 }
 
 func (ds *DiskStore) path(t StoredDataType, filename string) string {

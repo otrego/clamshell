@@ -1,35 +1,25 @@
-// Binary katalyze anaylzes games, looking for problems.
+// Binary katalyze analyzes games, looking for problems.
 //
-// To process a single sgf:
+// To process a single sgf, from the repository root:
 //
-// go run katalyze/main.go \
-// -model=./katalyze/testdata/g170e-b10c128-s1141046784-d204142634.bin.gz \
-// -config=./katalyze/testdata/analysis_example.cfg \
-// katalyze/testdata/example-game.sgf
+//	go run ./katalyze \
+//	  -model=katalyze/testdata/g170e-b10c128-s1141046784-d204142634.bin.gz \
+//	  -config=katalyze/testdata/analysis_example.cfg \
+//	  katalyze/testdata/example-game.sgf
 //
+// The model and config may also be given with the environment variables
+// KATAGO_MODEL and KATAGO_ANALYSIS_CONFIG.
 //
-// OR
+// To get higher visibility into logs, pass -v=2 to show katago's stderr or
+// -v=3 for very detailed logs.
 //
-// export KATAGO_MODEL=some_model.bin.gz
-// export KATAGO_GTP_CONFIG=some_gtp_config.cfg
-// go run main.go foo.sgf
-//
-// To get higher visibility into logs:
-//
-// Show katago stderr:
-// go run main.go -v=2
-//
-// Show very detailed logs in katago:
-// go run main.go -v=3
-//
-// For more about analysis engine, see
+// For more about the analysis engine, see
 // https://github.com/lightvector/KataGo/blob/master/docs/Analysis_Engine.md
 package main
 
 import (
 	"flag"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path"
 	"strings"
@@ -139,7 +129,7 @@ func filterSGFs(args []string) ([]string, error) {
 		var files []string
 		switch m := fi.Mode(); {
 		case m.IsDir():
-			list, err := ioutil.ReadDir(fname)
+			list, err := os.ReadDir(fname)
 			if err != nil {
 				return nil, fmt.Errorf("error reading dir %v: %v", fname, err)
 			}

@@ -22,22 +22,34 @@ Page](https://github.com/otrego/community/blob/master/CONTRIBUTING.md).
 
 ### Building and Testing
 
-To build the repository, we rely on the golang `go` tool to build/test. So to
-build, run:
+Clamshell is a plain Go module and needs Go 1.22 or newer. To build everything
+and run all the unit tests:
 
 ```shell
+go build ./...
 go test ./...
 ```
 
-To run the all the unit tests, run:
+Before sending a change, please also run the checks that CI runs:
 
 ```shell
-go test ./...
+gofmt -l .        # should print nothing
+go vet ./...
+go test -race ./...
 ```
 
-For general instructions about getting your development environment set up,
-check out out our [Contributing guide on the Otrego Community
-Page](https://github.com/otrego/community/blob/master/CONTRIBUTING.md).
+### Layout
+
+| Path | Contents |
+| --- | --- |
+| `go/board` | Board state: placing stones, captures, ko |
+| `go/color`, `go/point`, `go/move` | Basic types |
+| `go/movetree` | Game trees and tree paths |
+| `go/sgf`, `go/prop` | SGF parsing and serialization |
+| `go/bbox`, `snapshot` | Cropping and flattened board snapshots |
+| `go/problems` | Turning positions in a game into problems |
+| `katago`, `katalyze` | KataGo analysis engine wrapper and the problem finder built on it |
+| `storage` | File storage used by `katalyze` |
 
 ### Installing KataGo
 
