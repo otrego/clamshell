@@ -247,7 +247,7 @@ func TestSetPlacements(t *testing.T) {
 
 				move.New(color.Black, point.New(4, 4)),
 			},
-			expErr: InvalidBoardState,
+			expErr: ErrInvalidBoardState,
 		},
 	}
 	for _, tc := range testCases {
@@ -315,7 +315,8 @@ func TestPlaceStone(t *testing.T) {
 					{"", "", "", "", "", "", "", "", ""}},
 			},
 			m: move.New(color.Black, point.New(0, 0)),
-			exp: "[B * B . . . . . .]\n" +
+			// Not a ko: the capturing stone has a second liberty.
+			exp: "[B . B . . . . . .]\n" +
 				"[. B . . . . . . .]\n" +
 				"[. . . . . . . . .]\n" +
 				"[. . . . . . . . .]\n" +
@@ -382,7 +383,7 @@ func TestPlaceStone(t *testing.T) {
 					{"", "", "", "", "", "", "", "", ""}},
 			},
 			m:      move.New(color.White, point.New(33, 4)),
-			expErr: IllegalMove,
+			expErr: ErrIllegalMove,
 		},
 		{
 			desc: "test occupied",
@@ -398,7 +399,7 @@ func TestPlaceStone(t *testing.T) {
 					{"", "", "", "", "", "", "", "", ""}},
 			},
 			m:      move.New(color.White, point.New(4, 3)),
-			expErr: IllegalMove,
+			expErr: ErrIllegalMove,
 		},
 		{
 			desc: "test suicidal",
@@ -414,7 +415,7 @@ func TestPlaceStone(t *testing.T) {
 					{"", "", "", "", "", "", "", "", ""}},
 			},
 			m:      move.New(color.White, point.New(4, 4)),
-			expErr: IllegalMove,
+			expErr: ErrIllegalMove,
 		},
 		{
 			desc: "test ko",
@@ -431,7 +432,7 @@ func TestPlaceStone(t *testing.T) {
 				ko: point.New(4, 4),
 			},
 			m:      move.New(color.White, point.New(4, 4)),
-			expErr: IllegalMove,
+			expErr: ErrIllegalMove,
 		},
 	}
 	for _, tc := range testCases {
@@ -594,5 +595,178 @@ func TestPlaceStoneCapturedGroupReportedOnce(t *testing.T) {
 	}
 	if len(captured) != 3 {
 		t.Errorf("captured %v, want 3 stones", captured)
+	}
+}
+
+func TestPlaceStonePass(t *testing.T) {
+	b := boardFromRows(t,
+		".XO.",
+		"XO.O",
+		".XO.",
+		"....",
+	)
+	if _, err := b.PlaceStone(move.New(color.Black, point.New(2, 1))); err != nil {
+		t.Fatal(err)
+	}
+	if b.Ko() == nil {
+		t.Fatal("expected a ko after the capture")
+	}
+	captured, err := b.PlaceStone(move.NewPass(color.White))
+	if err != nil || captured != nil {
+		t.Fatalf("pass: captured %v, err %v", captured, err)
+	}
+	if b.Ko() != nil {
+		t.Errorf("ko is %v after a pass, want nil", b.Ko())
+	}
+}
+
+func TestPlaceStoneBadMoves(t *testing.T) {
+	b := New(9)
+	for desc, m := range map[string]*move.Move{
+		"nil move":      nil,
+		"no color":      move.New(color.Empty, point.New(1, 1)),
+		"out of bounds": move.New(color.Black, point.New(9, 0)),
+		"negative":      move.New(color.Black, point.New(-1, 0)),
+	} {
+		if _, err := b.PlaceStone(m); !errors.Is(err, ErrIllegalMove) {
+			t.Errorf("%s: got err %v, want ErrIllegalMove", desc, err)
+		}
+	}
+	// The zero-size board has no points, and must not panic.
+	if _, err := New(0).PlaceStone(move.New(color.Black, point.New(0, 0))); !errors.Is(err, ErrIllegalMove) {
+		t.Errorf("zero board: got err %v", err)
+	}
+	if got := New(0).String(); got != "" {
+		t.Errorf("zero board String() = %q", got)
+	}
+}
+
+// Capturing a single stone only makes a ko when the capturing stone could be
+// retaken at once: it must stand alone with the captured point as its only
+// liberty.
+func TestSingleCaptureThatIsNotKo(t *testing.T) {
+	testCases := []struct {
+		desc string
+		rows []string
+	}{
+		{
+			desc: "capturing stone joins a group",
+			rows: []string{
+				".OX",
+				"XX.",
+				"...",
+			},
+		},
+		{
+			desc: "capturing stone has a second liberty",
+			rows: []string{
+				".OX",
+				".X.",
+				"...",
+			},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.desc, func(t *testing.T) {
+			b := boardFromRows(t, tc.rows...)
+			captured, err := b.PlaceStone(move.New(color.Black, point.New(0, 0)))
+			if err != nil || len(captured) != 1 {
+				t.Fatalf("captured %v, err %v", captured, err)
+			}
+			if b.Ko() != nil {
+				t.Errorf("ko = %v, want none", b.Ko())
+			}
+		})
+	}
+}
+
+func TestKoRetakeIsIllegalThenLegal(t *testing.T) {
+	b := boardFromRows(t,
+		".XO..",
+		"XO.O.",
+		".XO..",
+		".....",
+		".....",
+	)
+	if _, err := b.PlaceStone(move.New(color.Black, point.New(2, 1))); err != nil {
+		t.Fatal(err)
+	}
+	before := b.String()
+	if _, err := b.PlaceStone(move.New(color.White, point.New(1, 1))); !errors.Is(err, ErrIllegalMove) {
+		t.Fatalf("immediate retake: err %v, want ErrIllegalMove", err)
+	}
+	if b.String() != before {
+		t.Errorf("board changed by an illegal move:\n%s", b.String())
+	}
+	// After an exchange elsewhere the ko may be retaken.
+	if _, err := b.PlaceStone(move.New(color.White, point.New(4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.PlaceStone(move.New(color.Black, point.New(0, 4))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.PlaceStone(move.New(color.White, point.New(1, 1))); err != nil {
+		t.Errorf("retake after exchange: %v", err)
+	}
+}
+
+func TestSetPlacementsValidation(t *testing.T) {
+	t.Run("pass placement", func(t *testing.T) {
+		if err := New(9).SetPlacements(move.List{move.NewPass(color.Black)}); !errors.Is(err, ErrInvalidBoardState) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("out of bounds", func(t *testing.T) {
+		if err := New(9).SetPlacements(move.List{move.New(color.Black, point.New(3, 9))}); !errors.Is(err, ErrInvalidBoardState) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("placement captures a neighbor", func(t *testing.T) {
+		b := boardFromRows(t,
+			".X..",
+			"XO..",
+			".X..",
+			"....",
+		)
+		before := b.String()
+		// Filling White's last liberty leaves a dead stone on the board.
+		err := b.SetPlacements(move.List{move.New(color.Black, point.New(2, 1))})
+		if !errors.Is(err, ErrInvalidBoardState) {
+			t.Fatalf("err = %v, want ErrInvalidBoardState", err)
+		}
+		if b.String() != before {
+			t.Errorf("board changed by a rejected placement:\n%s", b.String())
+		}
+	})
+	t.Run("empty placement clears a point", func(t *testing.T) {
+		b := boardFromRows(t, "X..", "...", "...")
+		if err := b.SetPlacements(move.List{move.New(color.Empty, point.New(0, 0))}); err != nil {
+			t.Fatal(err)
+		}
+		if got := b.At(point.New(0, 0)); got != color.Empty {
+			t.Errorf("At = %q", got)
+		}
+	})
+}
+
+func TestAtAndSize(t *testing.T) {
+	b := boardFromRows(t, "X..", ".O.", "...")
+	if b.Size() != 3 {
+		t.Errorf("Size = %d", b.Size())
+	}
+	for _, tc := range []struct {
+		pt  *point.Point
+		exp color.Color
+	}{
+		{point.New(0, 0), color.Black},
+		{point.New(1, 1), color.White},
+		{point.New(2, 2), color.Empty},
+		{point.New(3, 0), color.Empty},
+		{point.New(0, -1), color.Empty},
+		{nil, color.Empty},
+	} {
+		if got := b.At(tc.pt); got != tc.exp {
+			t.Errorf("At(%v) = %q, want %q", tc.pt, got, tc.exp)
+		}
 	}
 }
