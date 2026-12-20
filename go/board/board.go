@@ -39,22 +39,41 @@ type Board struct {
 // New creates a new size x size board. A size below 1 gives an empty board
 // on which every point is out of bounds.
 func New(size int) *Board {
-	if size < 0 {
-		size = 0
+	return NewRect(size, size)
+}
+
+// NewRect creates a board with width columns and height rows. If either is
+// below 1 the board is empty and every point is out of bounds.
+func NewRect(width, height int) *Board {
+	if width < 1 || height < 1 {
+		width, height = 0, 0
 	}
 	board := Board{
-		make([][]color.Color, size),
+		make([][]color.Color, height),
 		nil,
 	}
 
-	for i := 0; i < size; i++ {
-		board.board[i] = make([]color.Color, size)
+	for i := 0; i < height; i++ {
+		board.board[i] = make([]color.Color, width)
 	}
 	return &board
 }
 
-// Size returns the number of rows on the board.
+// Size returns the number of rows on the board, which for a square board is
+// also the number of columns. See Width and Height for boards made with
+// NewRect.
 func (b *Board) Size() int { return len(b.board) }
+
+// Width returns the number of columns on the board.
+func (b *Board) Width() int {
+	if len(b.board) == 0 {
+		return 0
+	}
+	return len(b.board[0])
+}
+
+// Height returns the number of rows on the board.
+func (b *Board) Height() int { return len(b.board) }
 
 // At returns the color at point pt. Points off the board are Empty.
 func (b *Board) At(pt *point.Point) color.Color {
@@ -71,22 +90,13 @@ func (b *Board) At(pt *point.Point) color.Color {
 // A pass (a move with no point) is always legal. It captures nothing and
 // lifts the ko restriction.
 func (b *Board) PlaceStone(m *move.Move) (move.List, error) {
-	if m == nil {
-		return nil, fmt.Errorf("%w: nil move", ErrIllegalMove)
+	pass, err := b.checkMove(m)
+	if err != nil {
+		return nil, err
 	}
-	if m.Color() != color.Black && m.Color() != color.White {
-		return nil, fmt.Errorf("%w: move %v has no player color", ErrIllegalMove, m)
-	}
-	if m.IsPass() {
+	if pass {
 		b.ko = nil
 		return nil, nil
-	}
-	if !b.inBounds(m.Point()) {
-		return nil, fmt.Errorf("%w: move %v out of bounds for %dx%d board",
-			ErrIllegalMove, m.Point(), b.Size(), b.Size())
-	}
-	if b.colorAt(m.Point()) != color.Empty {
-		return nil, fmt.Errorf("%w: move %v already occupied", ErrIllegalMove, m.Point())
 	}
 
 	b.setColor(m)
@@ -104,17 +114,84 @@ func (b *Board) PlaceStone(m *move.Move) (move.List, error) {
 		return nil, fmt.Errorf("%w: %v is an illegal ko move", ErrIllegalMove, m.Point())
 	}
 
-	// convert the captured stones into Move objects for convience.
-	var captured move.List
-	opp := m.Color().Opposite()
-	for _, pt := range capturedStones {
-		captured = append(captured, move.New(opp, pt))
-	}
-	captured.Sort()
-
-	b.removeCapturedStones(capturedStones)
+	captured := b.remove(m.Color().Opposite(), capturedStones)
 	b.ko = b.koAfter(m.Point(), capturedStones)
 	return captured, nil
+}
+
+// IsLegal reports whether PlaceStone would accept the move. The board is not
+// changed.
+func (b *Board) IsLegal(m *move.Move) bool {
+	_, err := b.Clone().PlaceStone(m)
+	return err == nil
+}
+
+// ForceStone adds a stone that some authority has already accepted, such as
+// a game server or a game record, where rejecting the move would only leave
+// the board out of step with the game.
+//
+// It differs from PlaceStone in two ways. The ko restriction is not checked.
+// And a suicide is allowed, as it is under some rule sets: when the move
+// captures nothing and leaves its own group without liberties, that group is
+// removed.
+//
+// It returns the stones removed, which are the mover's own after a suicide.
+// The move must still be a pass or an empty point on the board; otherwise an
+// error is returned and the board is unchanged.
+func (b *Board) ForceStone(m *move.Move) (move.List, error) {
+	pass, err := b.checkMove(m)
+	if err != nil {
+		return nil, err
+	}
+	if pass {
+		b.ko = nil
+		return nil, nil
+	}
+
+	b.setColor(m)
+
+	if capturedStones := b.findCapturedGroups(m); len(capturedStones) != 0 {
+		captured := b.remove(m.Color().Opposite(), capturedStones)
+		b.ko = b.koAfter(m.Point(), capturedStones)
+		return captured, nil
+	}
+	b.ko = nil
+	return b.remove(m.Color(), b.capturedStones(m.Point())), nil
+}
+
+// checkMove makes the checks that do not depend on the position around the
+// move: that it has a player, and is either a pass or an empty point on the
+// board.
+func (b *Board) checkMove(m *move.Move) (pass bool, err error) {
+	if m == nil {
+		return false, fmt.Errorf("%w: nil move", ErrIllegalMove)
+	}
+	if m.Color() != color.Black && m.Color() != color.White {
+		return false, fmt.Errorf("%w: move %v has no player color", ErrIllegalMove, m)
+	}
+	if m.IsPass() {
+		return true, nil
+	}
+	if !b.inBounds(m.Point()) {
+		return false, fmt.Errorf("%w: move %v out of bounds for %dx%d board",
+			ErrIllegalMove, m.Point(), b.Width(), b.Height())
+	}
+	if b.colorAt(m.Point()) != color.Empty {
+		return false, fmt.Errorf("%w: move %v already occupied", ErrIllegalMove, m.Point())
+	}
+	return false, nil
+}
+
+// remove takes stones of color c off the board and returns them as a sorted
+// list of moves.
+func (b *Board) remove(c color.Color, stones []*point.Point) move.List {
+	var removed move.List
+	for _, pt := range stones {
+		removed = append(removed, move.New(c, pt))
+	}
+	removed.Sort()
+	b.removeCapturedStones(stones)
+	return removed
 }
 
 // koAfter returns the point that may not be retaken after a move at pt that
@@ -272,7 +349,7 @@ func (b *Board) SetPlacements(ml move.List) error {
 		}
 		if !b.inBounds(m.Point()) {
 			return fmt.Errorf("%w: placement %v is out of bounds for %dx%d board",
-				ErrInvalidBoardState, m.Point(), b.Size(), b.Size())
+				ErrInvalidBoardState, m.Point(), b.Width(), b.Height())
 		}
 	}
 

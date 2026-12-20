@@ -529,7 +529,7 @@ func TestFullBoardState(t *testing.T) {
 // boardFromRows sets up a position; rows use X for black and O for white.
 func boardFromRows(t *testing.T, rows ...string) *Board {
 	t.Helper()
-	b := New(len(rows))
+	b := NewRect(len(rows[0]), len(rows))
 	var ml move.List
 	for y, r := range rows {
 		for x, ch := range r {
